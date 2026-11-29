@@ -209,6 +209,7 @@
                 type="enum"
             >
                 <value label="Toggle Decks AB/CD">toggleDecks</value>
+                <value label="Toggle Auto DJ">toggleAutoDJ</value>
                 <value label="Toggle Eq/Stem">toggleEqStem</value>
                 <value label="Toggle Recording">toggleRecording</value>
                 <value label="Toggle Live Streaming">toggleLive</value>
