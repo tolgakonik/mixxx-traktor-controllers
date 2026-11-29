@@ -16,6 +16,7 @@ type ButtonAction =
   | "toggleDecks"
   | "toggleEqStem"
   | "toggleRecording"
+  | "toggleAutoDJ"
   | "toggleLive"
   | "fx1"
   | "fx2"
@@ -552,6 +553,9 @@ class TraktorZ1MK2Class {
             break;
           case "toggleLive":
             this.toggleEngineBoolean("[Shoutcast]", "enabled");
+            break;
+          case "toggleAutoDJ":
+            this.toggleEngineBoolean("[AutoDJ]", "enabled");
             break;
           case "fx1":
             this.switchFx(1);
