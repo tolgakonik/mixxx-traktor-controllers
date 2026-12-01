@@ -393,8 +393,8 @@ export class Controller {
     let report: Uint8Array;
     try {
       report = new Uint8Array(controller.getInputReport(INPUT_REPORT_ID));
-    } catch {
-      // A controller that doesn't support the request can still send input.
+    } catch (_error) {
+      // Mixxx 2.5 needs a named catch binding. Fall back to incoming input.
       return undefined;
     }
     if (report.length === INPUT_REPORT_LENGTH && report[0] === INPUT_REPORT_ID) {

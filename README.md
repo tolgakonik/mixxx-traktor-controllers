@@ -57,7 +57,8 @@ bun run build
 ```
 
 After building, run `node --test test/startup-sync.test.mjs` to check the
-startup behavior with simulated controller reports.
+startup behavior with simulated controller reports. To check that Mixxx 2.5.6
+can parse the bundle, run `qmllint dist/Traktor-Z1-MK2.script.js` with Qt 6.5.3.
 
 ### Releasing
 
