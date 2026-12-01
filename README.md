@@ -37,6 +37,15 @@ bun run copy
 
 This will install all controller mappings in ~/.mixxx/controllers
 
+## Startup positions
+
+In **Preferences → Controllers**, select the Z1 MK2. Under **Startup**, enable
+**Use Z1 knob and fader positions on connection** to start Mixxx at the physical
+positions of the mapped controls. This option defaults to off. If the Z1 waits
+for movement before reporting its positions, moving one knob or fader syncs them
+all. Connecting during playback skips the startup sync. Soft takeover still
+applies to subsequent movements and deck changes.
+
 ## Development
 
 ### Building
@@ -46,6 +55,9 @@ The build process compiles the TypeScript source into JavaScript and copies the 
 ```bash
 bun run build
 ```
+
+After building, run `node --test test/startup-sync.test.mjs` to check the
+startup behavior with simulated controller reports.
 
 ### Releasing
 

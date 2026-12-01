@@ -41,6 +41,7 @@ type ButtonAction =
   | "disabled";
 
 type TraktorZ1MK2Config = {
+  syncPositionsOnConnect: boolean;
   mapMainGain: boolean;
   mapHeadphoneGain: boolean;
 
@@ -93,6 +94,7 @@ type TraktorZ1MK2Config = {
 };
 
 const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
+  syncPositionsOnConnect: false,
   mapMainGain: false,
   mapHeadphoneGain: false,
 
@@ -210,6 +212,7 @@ class TraktorZ1MK2Class {
 
   /** Controller abstraction. */
   controller = new Controller();
+  private startupSyncPending = false;
 
   /** Current state. */
   controllerState: ControllerState = {
@@ -243,6 +246,13 @@ class TraktorZ1MK2Class {
         engine.getSetting(key) ?? (this.config as Record<string, unknown>)[key];
     }
 
+    this.startupSyncPending =
+      this.config.syncPositionsOnConnect && this.decksAreStopped();
+    if (this.startupSyncPending) {
+      const report = this.controller.readPositionReport();
+      if (report) this.applyMixerReport(report);
+    }
+
     this.syncLights();
     this.lightsTimer = engine.beginTimer(25, () => {
       this.syncLights();
@@ -263,10 +273,26 @@ class TraktorZ1MK2Class {
   }
 
   public incomingData(data: Uint8Array, _length: number): void {
-    this.controller.processInput(data);
-    this.handleInput();
+    this.applyMixerReport(data);
+    this.handleButtons();
     this.syncLights();
     this.syncScreens();
+  }
+
+  private decksAreStopped(): boolean {
+    const deckCount = engine.getValue("[App]", "num_decks");
+    for (let deck = 1; deck <= deckCount; deck++) {
+      if (engine.getValue(`[Channel${deck}]`, "play")) return false;
+    }
+    return deckCount > 0;
+  }
+
+  private applyMixerReport(data: Uint8Array): void {
+    this.controller.processInput(data);
+    // Playback may have started while waiting for the first incoming report.
+    const syncAll = this.startupSyncPending && this.decksAreStopped();
+    this.startupSyncPending = false;
+    this.handleKnobs(syncAll);
   }
 
   public shutdown(): void {
@@ -357,7 +383,7 @@ class TraktorZ1MK2Class {
     }
   }
 
-  private syncKnobToEngine({
+  private syncKnobToEngine(syncAll: boolean, {
     controllerGroup,
     controllerKnobName,
     engineGroup,
@@ -380,15 +406,17 @@ class TraktorZ1MK2Class {
     softTakeover?: boolean;
     unmapped?: boolean;
   }) {
-    const value = this.controller.getKnobIfChanged(
-      controllerGroup,
-      controllerKnobName,
-    );
+    const value = syncAll
+      ? this.controller.currentMessage.getKnobValue(
+          controllerGroup,
+          controllerKnobName,
+        )
+      : this.controller.getKnobIfChanged(controllerGroup, controllerKnobName);
 
     if (value === undefined) return;
 
     // Check for soft takeover if enabled
-    if (softTakeover) {
+    if (softTakeover && !syncAll) {
       const existingValue = this.unscaleValue(
         engine.getValue(engineGroup, engineName),
         scale,
@@ -426,7 +454,7 @@ class TraktorZ1MK2Class {
       );
     }
 
-    if (showValueScreen) {
+    if (showValueScreen && !syncAll) {
       this.screenStatuses[controllerGroup] = {
         kind: "value",
         label,
@@ -723,10 +751,9 @@ class TraktorZ1MK2Class {
     this.handleButtonUp({ group, name, action });
   }
 
-  /** Handles changes to input. */
-  private handleInput() {
+  private handleKnobs(syncAll: boolean) {
     // Handle center knobs and sliders
-    this.syncKnobToEngine({
+    this.syncKnobToEngine(syncAll, {
       controllerGroup: "main",
       controllerKnobName: "main",
       label: "Main",
@@ -737,7 +764,7 @@ class TraktorZ1MK2Class {
       showValueScreen: true,
       unmapped: !this.config.mapMainGain,
     });
-    this.syncKnobToEngine({
+    this.syncKnobToEngine(syncAll, {
       controllerGroup: "main",
       controllerKnobName: "hpmix",
       label: "Hp Mix",
@@ -747,7 +774,7 @@ class TraktorZ1MK2Class {
       format: "signed",
       showValueScreen: true,
     });
-    this.syncKnobToEngine({
+    this.syncKnobToEngine(syncAll, {
       controllerGroup: "main",
       controllerKnobName: "hpvol",
       label: "Hp Vol",
@@ -759,7 +786,7 @@ class TraktorZ1MK2Class {
       unmapped: !this.config.mapHeadphoneGain,
     });
     if (!this.config.disableCrossfader) {
-      this.syncKnobToEngine({
+      this.syncKnobToEngine(syncAll, {
         controllerGroup: "main",
         controllerKnobName: "crossfader",
         label: "Xfade",
@@ -782,7 +809,7 @@ class TraktorZ1MK2Class {
 
       // Sync EQ or Stem knobs
       if (this.controllerState.stemToggle[controllerGroup]) {
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "gain",
           label: "Drums",
@@ -792,7 +819,7 @@ class TraktorZ1MK2Class {
           format: "unsigned",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "hi",
           label: "Bass",
@@ -802,7 +829,7 @@ class TraktorZ1MK2Class {
           format: "unsigned",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "mid",
           label: "Other",
@@ -812,7 +839,7 @@ class TraktorZ1MK2Class {
           format: "unsigned",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "low",
           label: "Vocal",
@@ -823,7 +850,7 @@ class TraktorZ1MK2Class {
           softTakeover: true,
         });
       } else {
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "gain",
           label: "Gain",
@@ -833,7 +860,7 @@ class TraktorZ1MK2Class {
           format: "signed",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "hi",
           label: "Hi",
@@ -843,7 +870,7 @@ class TraktorZ1MK2Class {
           format: "signed",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "mid",
           label: "Mid",
@@ -853,7 +880,7 @@ class TraktorZ1MK2Class {
           format: "signed",
           softTakeover: true,
         });
-        this.syncKnobToEngine({
+        this.syncKnobToEngine(syncAll, {
           controllerGroup,
           controllerKnobName: "low",
           label: "Low",
@@ -866,7 +893,7 @@ class TraktorZ1MK2Class {
       }
 
       // Sync fx and fader knobs
-      this.syncKnobToEngine({
+      this.syncKnobToEngine(syncAll, {
         controllerGroup,
         controllerKnobName: "fx",
         label: "FX",
@@ -876,7 +903,7 @@ class TraktorZ1MK2Class {
         format: "signed",
         showValueScreen: true,
       });
-      this.syncKnobToEngine({
+      this.syncKnobToEngine(syncAll, {
         controllerGroup,
         controllerKnobName: "fader",
         label: "Volume",
@@ -887,7 +914,9 @@ class TraktorZ1MK2Class {
         softTakeover: true,
       });
     }
+  }
 
+  private handleButtons() {
     const { shift } = this.controllerState;
 
     // Handle main group buttons
