@@ -17,6 +17,15 @@
         </scriptfiles>
     </controller>
     <settings>
+        <group label="Startup">
+            <option
+                variable="syncPositionsOnConnect"
+                label="Use Z1 knob and fader positions on connection"
+                description="When all decks are stopped, set Mixxx to the physical positions of the mapped knobs and faders once. Soft takeover resumes afterward."
+                type="boolean"
+                default="false"
+            />
+        </group>
         <group label="Gain Mapping">
             <option
                 variable="mapMainGain"

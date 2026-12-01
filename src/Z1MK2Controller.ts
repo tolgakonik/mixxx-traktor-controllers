@@ -102,12 +102,12 @@ export type ControllerColoredLightName =
   | "bottomLed5"
   | "bottomLed6";
 
+const INPUT_REPORT_ID = 0x01;
+const INPUT_REPORT_LENGTH = 35;
+
 /** Empty input data, used before any input has been received. */
-const NULL_INPUT_DATA = new Uint8Array([
-  0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-]);
+const NULL_INPUT_DATA = new Uint8Array(INPUT_REPORT_LENGTH);
+NULL_INPUT_DATA[0] = INPUT_REPORT_ID;
 
 /** The maximum value for a slider or knob. */
 const INPUT_NUMBER_MAX = 0x0fff;
@@ -124,10 +124,10 @@ class InputMessage {
 
   /** Checks that value is a valid input message and constructs an object for it. */
   static load(data: Uint8Array): InputMessage {
-    if (data[0] !== 0x01) {
+    if (data[0] !== INPUT_REPORT_ID) {
       throw new Error(`Invalid message ID 0x${data[0].toString(16)}`);
     }
-    if (data.length !== 35) {
+    if (data.length !== INPUT_REPORT_LENGTH) {
       throw new Error(`Invalid message length ${data.length}`);
     }
     return new InputMessage(data);
@@ -388,6 +388,27 @@ export class Controller {
   previousMessage: InputMessage = InputMessage.load(NULL_INPUT_DATA);
   currentMessage: InputMessage = InputMessage.load(NULL_INPUT_DATA);
   lights: ControllerLights = new ControllerLights();
+
+  readPositionReport(): Uint8Array | undefined {
+    let report: Uint8Array;
+    try {
+      report = new Uint8Array(controller.getInputReport(INPUT_REPORT_ID));
+    } catch (_error) {
+      // Mixxx 2.5 needs a named catch binding. Fall back to incoming input.
+      return undefined;
+    }
+    if (report.length === INPUT_REPORT_LENGTH && report[0] === INPUT_REPORT_ID) {
+      return report;
+    }
+    if (report.length === INPUT_REPORT_LENGTH - 1) {
+      // Mixxx 2.5.6 strips the report ID from a requested report.
+      const packet = new Uint8Array(INPUT_REPORT_LENGTH);
+      packet[0] = INPUT_REPORT_ID;
+      packet.set(report, 1);
+      return packet;
+    }
+    return undefined;
+  }
 
   /**
    * Processes new input data. This should immediately be followed by a
