@@ -85,7 +85,6 @@ export type ControllerKnobName =
  * - *bottomLed6* - Bottom LED 6 light (rearmost)
  */
 export type ControllerColoredLightName =
-  | "top"
   | "eqModeSwitch"
   | "stemModeSwitch"
   | "fxToggle"
@@ -257,10 +256,6 @@ class ControllerLights {
     switch (group) {
       case "main":
         switch (name) {
-          case "top":
-            // Candidate deck switch LED, byte 24 including the report ID.
-            this.data[22] = colorCode(color);
-            return;
           case "fx1":
             this.data[27] = colorCode(color);
             return;
@@ -352,6 +347,12 @@ class ControllerLights {
       default:
         throw new Error(`Invalid group -- ${group}`);
     }
+  }
+
+  // Byte 24 including the report ID is tentative. The palette's dim and
+  // bright codes had no visible contrast. Try the monochrome endpoints.
+  setTopLight(enabled: boolean) {
+    this.data[22] = enabled ? 0x7e : 0x00;
   }
 
   /** Sets the value of a VU meter. Value is a number out of 10 */

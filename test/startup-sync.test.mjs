@@ -51,15 +51,15 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
   return { send, writes, reads, values, tick };
 }
 
-test("only the Auto DJ top assignment mirrors Mixxx in the theme color", () => {
+test("only the Auto DJ top assignment sends monochrome off and on values", () => {
   const { values, tick, writes } = connect({
     settings: { topButtonPush: "toggleAutoDJ", colorTheme: "green" },
   });
-  assert.equal(tick(0)[22], 0x1c);
+  assert.equal(tick(0)[22], 0x00);
   values.set("[AutoDJ],enabled", 1);
-  assert.equal(tick()[22], 0x1e);
+  assert.equal(tick()[22], 0x7e);
   values.set("[AutoDJ],enabled", 0);
-  assert.equal(tick()[22], 0x1c);
+  assert.equal(tick()[22], 0x00);
   assert.deepEqual(writes, []);
   const other = connect();
   other.values.set("[AutoDJ],enabled", 1);

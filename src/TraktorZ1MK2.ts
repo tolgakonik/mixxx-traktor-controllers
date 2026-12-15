@@ -1102,8 +1102,6 @@ class TraktorZ1MK2Class {
           engine.getValue(this.getEngineGroup(group), "pfl") === 0,
         );
 
-      case "toggleAutoDJ":
-        return dimColorWhen(defaultColor, !engine.getValue("[AutoDJ]", "enabled"));
       case "play": {
         const deck = this.getEngineGroup(group);
         if (engine.getValue(deck, "play")) return defaultColor;
@@ -1163,7 +1161,7 @@ class TraktorZ1MK2Class {
     const { shift } = this.controllerState;
 
     if (this.config.topButtonPush === "toggleAutoDJ") {
-      this.updateButtonLight("main", "top", this.config.topButtonPush, this.config.colorTheme);
+      this.controller.lights.setTopLight(!!engine.getValue("[AutoDJ]", "enabled"));
     }
 
     for (let n = 1; n <= 4; n++) {
