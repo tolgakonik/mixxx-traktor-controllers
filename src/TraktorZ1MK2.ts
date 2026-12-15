@@ -195,6 +195,7 @@ class TraktorZ1MK2Class {
   /** Timer to update the lights and animations. */
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
+  private displayedAutoDJ?: boolean;
 
   /** Time offset for animations. */
   time = 0;
@@ -265,12 +266,13 @@ class TraktorZ1MK2Class {
         (status) => status.kind === "softTakeover",
       );
 
-      if (isAnyScreenAnimated) {
-        this.time++;
-        this.syncScreens();
-      } else if (this.time > 0) {
-        this.time = 0;
-      }
+      this.time = isAnyScreenAnimated ? this.time + 1 : 0;
+      // Changes from Mixxx can arrive without a controller input report.
+      const autoDJChanged =
+        this.config.topButtonPush === "toggleAutoDJ" &&
+        this.screenStatuses.main.kind === "home" &&
+        this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+      if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
     });
 
     this.syncScreens();
@@ -1160,10 +1162,6 @@ class TraktorZ1MK2Class {
   private syncLights() {
     const { shift } = this.controllerState;
 
-    if (this.config.topButtonPush === "toggleAutoDJ") {
-      this.controller.lights.setTopLight(!!engine.getValue("[AutoDJ]", "enabled"));
-    }
-
     for (let n = 1; n <= 4; n++) {
       this.updateButtonLight(
         "main",
@@ -1290,10 +1288,43 @@ class TraktorZ1MK2Class {
   }
 
   private drawHomeScreen(screen: TraktorScreen) {
+    screen.clear();
+    const recStatus = engine.getValue("[Recording]", "status");
+    if (recStatus > 0) {
+      screen.writeText({
+        text: recStatus > 1 ? "Recording" : "Init Rec..",
+        scale: 1,
+        x: 0,
+        y: 0,
+        width: 12,
+        height: 1,
+      });
+    }
+
+    if (this.config.topButtonPush === "toggleAutoDJ") {
+      this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
+      screen.writeText({
+        text: "AUTO DJ",
+        x: 29,
+        y: 16,
+        width: 7,
+        height: 1,
+        scale: 1,
+      });
+      screen.writeText({
+        text: this.displayedAutoDJ ? "ON" : "OFF",
+        x: this.displayedAutoDJ ? 44 : 34,
+        y: 32,
+        width: 3,
+        height: 1,
+        scale: 2,
+      });
+      return;
+    }
+
     const decksToggleLeft = this.controllerState.decksToggle.left;
     const decksToggleRight = this.controllerState.decksToggle.right;
 
-    screen.clear();
     if (decksToggleLeft) {
       screen.drawBox({
         x: 0,
@@ -1341,17 +1372,6 @@ class TraktorZ1MK2Class {
         x: 44,
         y: 32,
         width: 2,
-        height: 1,
-      });
-    }
-    const recStatus = engine.getValue("[Recording]", "status");
-    if (recStatus > 0) {
-      screen.writeText({
-        text: recStatus > 1 ? "Recording" : "Init Rec..",
-        scale: 1,
-        x: 0,
-        y: 0,
-        width: 12,
         height: 1,
       });
     }

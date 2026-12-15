@@ -14,6 +14,8 @@ for (let index = 0; index < 16; index++) {
 function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
   let refreshLights;
   let lights;
+  const center = new Uint8Array(128 * 8).fill(0xff);
+  const centerText = [];
   const writes = [];
   const reads = [];
   const values = new Map([["[App],num_decks", 4]]);
@@ -25,8 +27,9 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
       values.set(`${group},${key}`, value);
       writes.push(`${group},${key}`);
     },
-    beginTimer(ms, callback) {
+    beginTimer(ms, callback, once) {
       if (ms === 25) refreshLights = callback;
+      if (ms === 20 && once) callback(); // Finish the OLED send cooldown.
       return 1;
     },
     stopTimer() {},
@@ -39,31 +42,82 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
     },
     sendOutputReport(id, data) {
       if (id === 0x80) lights = new Uint8Array(data).slice();
+      if (id === 0xe1) {
+        const packet = new Uint8Array(data);
+        center.set(packet.subarray(8, 264), packet[2] * 128);
+      }
     },
   };
   const mapping = runInNewContext(bundle + "\nTraktorZ1MK2", { engine, controller, console });
+  const main = mapping.screens.main;
+  const { clear, writeText } = main;
+  main.clear = () => {
+    centerText.length = 0;
+    clear.call(main);
+  };
+  main.writeText = (options) => {
+    centerText.push(options);
+    writeText.call(main, options);
+  };
   mapping.init("Z1", false);
   const send = (data = report) => mapping.incomingData(data.slice(), data.length);
   function tick(count = 1) {
     for (let i = 0; i < count; i++) refreshLights();
     return lights;
   }
-  return { send, writes, reads, values, tick };
+  return { send, writes, reads, values, tick, center, centerText };
 }
 
-test("only the Auto DJ top assignment sends monochrome off and on values", () => {
-  const { values, tick, writes } = connect({
-    settings: { topButtonPush: "toggleAutoDJ", colorTheme: "green" },
+test("Auto DJ replaces deck and FX labels on the center OLED and preserves Recording", () => {
+  const { values, tick, writes, send, center, centerText } = connect({
+    settings: { topButtonPush: "toggleAutoDJ" },
   });
-  assert.equal(tick(0)[22], 0x00);
+  const display = center.subarray(128 * 2);
+  function checkStatus(status) {
+    assert.deepEqual(
+      centerText.filter(({ y }) => y >= 16).map(({ text, y, scale }) => [text, y, scale]),
+      [["AUTO DJ", 16, 1], [status, 32, 2]],
+    );
+  }
+  checkStatus("OFF");
+  const inactive = display.slice();
+  assert.ok(inactive.some((byte) => byte !== 0xff));
+  values.set("[Recording],status", 2);
+  values.set("[QuickEffectRack1_[Channel1]],loaded_chain_preset", 3);
   values.set("[AutoDJ],enabled", 1);
-  assert.equal(tick()[22], 0x7e);
+  tick();
+  checkStatus("ON");
+  const active = display.slice();
+  assert.notDeepEqual(active, inactive);
+  assert.ok(centerText.some(({ text, y }) => text === "Recording" && y === 0));
+  const recording = center.slice(0, 128 * 2);
   values.set("[AutoDJ],enabled", 0);
-  assert.equal(tick()[22], 0x00);
+  tick();
+  checkStatus("OFF");
+  assert.deepEqual(display, inactive);
+  assert.deepEqual(center.slice(0, 128 * 2), recording);
   assert.deepEqual(writes, []);
-  const other = connect();
-  other.values.set("[AutoDJ],enabled", 1);
-  assert.equal(other.tick()[22], 0);
+
+  const pressed = report.slice();
+  pressed[1] = 0x04;
+  send(pressed);
+  send();
+  tick();
+  assert.deepEqual(display, active);
+  send(pressed);
+  send();
+  tick();
+  assert.deepEqual(display, inactive);
+  assert.deepEqual(writes, ["[AutoDJ],enabled", "[AutoDJ],enabled"]);
+});
+
+test("other top assignments retain deck and FX labels when Auto DJ is enabled", () => {
+  const { centerText, values, send, tick } = connect();
+  values.set("[AutoDJ],enabled", 1);
+  values.set("[QuickEffectRack1_[Channel1]],loaded_chain_preset", 3);
+  send();
+  tick();
+  assert.deepEqual(centerText.filter(({ y }) => y >= 32).map(({ text }) => text), ["A", "B", "#3"]);
 });
 
 const playSettings = { stemModeButtonPush: "play", colorStemsSwitch: "red" };

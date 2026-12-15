@@ -349,12 +349,6 @@ class ControllerLights {
     }
   }
 
-  // Byte 24 including the report ID is tentative. The palette's dim and
-  // bright codes had no visible contrast. Try the monochrome endpoints.
-  setTopLight(enabled: boolean) {
-    this.data[22] = enabled ? 0x7e : 0x00;
-  }
-
   /** Sets the value of a VU meter. Value is a number out of 10 */
   setVuValue(group: ControllerGroup, value: number) {
     switch (group) {
