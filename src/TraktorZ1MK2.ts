@@ -9,6 +9,7 @@ import {
 } from "./Z1MK2Controller";
 
 const LIGHT_INTERVAL_MS = 25;
+const MIN_REMAINING_SECONDS = 0.1;
 const PULSE_TICKS = 1500 / LIGHT_INTERVAL_MS;
 const SCREEN_RESET_MS = 800;
 const SOFT_TAKEOVER_MARGIN = 0.05;
@@ -1004,6 +1005,12 @@ class TraktorZ1MK2Class {
       engine.getValue(deck, "volume") <= 0 ||
       engine.getValue(deck, "mute")
     ) return false;
+
+    // A finished track can remain loaded. Allow for a final position update
+    // just short of 1 without suppressing the entire end-of-track warning.
+    const duration = engine.getValue(deck, "duration");
+    const remaining = duration * (1 - engine.getValue(deck, "playposition"));
+    if (!(remaining > MIN_REMAINING_SECONDS)) return false;
 
     const position = engine.getValue("[Master]", "crossfader");
     const fade = engine.getValue("[Mixer Profile]", "xFaderReverse")

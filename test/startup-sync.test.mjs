@@ -128,6 +128,7 @@ function pausedDecks(settings = playSettings) {
   const { tick, values, writes } = connect({ settings });
   for (const deck of [1, 2]) {
     values.set(`[Channel${deck}],track_loaded`, 1);
+    values.set(`[Channel${deck}],duration`, 180);
     values.set(`[Channel${deck}],volume`, 0.5);
     values.set(`[Channel${deck}],orientation`, deck === 1 ? 0 : 2);
   }
@@ -155,6 +156,30 @@ test("paused Stem Play lights pulse together every 60 ticks and follow routing",
   assert.deepEqual(stems(), [bright, dim]);
   values.set("[Channel2],orientation", 1);
   assert.deepEqual(stems(), [bright, bright]);
+  assert.deepEqual(writes, []);
+});
+
+test("the last Auto DJ track stays dim at the end until cued back", () => {
+  const { stems, values, writes } = pausedDecks();
+  values.set("[Master],crossfader", -1);
+  values.set("[AutoDJ],enabled", 1);
+  values.set("[Channel1],play", 1);
+  assert.deepEqual(stems(30), [bright, dim]);
+
+  values.set("[AutoDJ],enabled", 0);
+  values.set("[Channel1],play", 0);
+  // Mixxx may still report the finished track as loaded.
+  for (const position of [1, 1.01, 0.9999]) {
+    values.set("[Channel1],playposition", position);
+    for (let tick = 0; tick < 60; tick++) assert.deepEqual(stems(), [dim, dim]);
+  }
+  values.set("[Channel1],playposition", 0.98);
+  values.set("[Channel1],end_of_track", 1); // Warning with music remaining
+  assert.deepEqual(stems(), [bright, dim]);
+  values.set("[Channel1],duration", 0);
+  assert.deepEqual(stems(), [dim, dim]);
+  values.set("[Channel1],track_loaded", 0);
+  assert.deepEqual(stems(), [dim, dim]);
   assert.deepEqual(writes, []);
 });
 
