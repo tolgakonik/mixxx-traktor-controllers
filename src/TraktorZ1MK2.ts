@@ -8,6 +8,8 @@ import {
   ControllerKnobName,
 } from "./Z1MK2Controller";
 
+const LIGHT_INTERVAL_MS = 25;
+const PULSE_TICKS = 1500 / LIGHT_INTERVAL_MS;
 const SCREEN_RESET_MS = 800;
 const SOFT_TAKEOVER_MARGIN = 0.05;
 
@@ -192,6 +194,7 @@ class TraktorZ1MK2Class {
 
   /** Timer to update the lights and animations. */
   lightsTimer?: engine.TimerID;
+  private pulseTick = 0;
 
   /** Time offset for animations. */
   time = 0;
@@ -254,7 +257,8 @@ class TraktorZ1MK2Class {
     }
 
     this.syncLights();
-    this.lightsTimer = engine.beginTimer(25, () => {
+    this.lightsTimer = engine.beginTimer(LIGHT_INTERVAL_MS, () => {
+      this.pulseTick = (this.pulseTick + 1) % PULSE_TICKS;
       this.syncLights();
 
       const isAnyScreenAnimated = Object.values(this.screenStatuses).some(
@@ -992,12 +996,32 @@ class TraktorZ1MK2Class {
     }
   }
 
+  private canPlayIntoMix(deck: string): boolean {
+    if (
+      !engine.getValue(deck, "track_loaded") ||
+      engine.getValue(deck, "volume") <= 0 ||
+      engine.getValue(deck, "mute")
+    ) return false;
+
+    const position = engine.getValue("[Master]", "crossfader");
+    const fade = engine.getValue("[Mixer Profile]", "xFaderReverse")
+      ? -position
+      : position;
+    switch (engine.getValue(deck, "orientation")) {
+      case 0: return fade < 1; // Left
+      case 1: return true; // Bypass
+      case 2: return fade > -1; // Right
+      default: return false;
+    }
+  }
+
   /**
    * For actions with an associated color, gets the light color for
    * that action. Otherwise, uses the provided theme color, dimming it
    * if appropriate.
    */
   private getActionLightColor(
+    name: ControllerColoredLightName,
     group: ControllerGroup,
     action: ButtonAction,
     defaultColor: string,
@@ -1078,11 +1102,15 @@ class TraktorZ1MK2Class {
           engine.getValue(this.getEngineGroup(group), "pfl") === 0,
         );
 
-      case "play":
-        return dimColorWhen(
-          defaultColor,
-          engine.getValue(this.getEngineGroup(group), "play") === 0,
-        );
+      case "toggleAutoDJ":
+        return dimColorWhen(defaultColor, !engine.getValue("[AutoDJ]", "enabled"));
+      case "play": {
+        const deck = this.getEngineGroup(group);
+        if (engine.getValue(deck, "play")) return defaultColor;
+        // The Z1 palette has two brightness levels. Keep both decks in phase.
+        const pulse = name === "stemModeSwitch" && this.canPlayIntoMix(deck);
+        return dimColorWhen(defaultColor, !pulse || this.pulseTick < PULSE_TICKS / 2);
+      }
       case "sync":
         return dimColorWhen(
           defaultColor,
@@ -1126,13 +1154,17 @@ class TraktorZ1MK2Class {
       defaultedColor(configColor, this.config.colorTheme),
       DEFAULT_Z1_MK2_CONFIG.colorTheme,
     );
-    color = this.getActionLightColor(group, action, color);
+    color = this.getActionLightColor(name, group, action, color);
     this.controller.lights.setColoredLight(group, name, color);
   }
 
   /** Syncs data from the engine to the lights. */
   private syncLights() {
     const { shift } = this.controllerState;
+
+    if (this.config.topButtonPush === "toggleAutoDJ") {
+      this.updateButtonLight("main", "top", this.config.topButtonPush, this.config.colorTheme);
+    }
 
     for (let n = 1; n <= 4; n++) {
       this.updateButtonLight(

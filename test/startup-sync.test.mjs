@@ -12,6 +12,8 @@ for (let index = 0; index < 16; index++) {
 }
 
 function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
+  let refreshLights;
+  let lights;
   const writes = [];
   const reads = [];
   const values = new Map([["[App],num_decks", 4]]);
@@ -23,7 +25,10 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
       values.set(`${group},${key}`, value);
       writes.push(`${group},${key}`);
     },
-    beginTimer: () => 1,
+    beginTimer(ms, callback) {
+      if (ms === 25) refreshLights = callback;
+      return 1;
+    },
     stopTimer() {},
   };
   const controller = {
@@ -32,13 +37,86 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
       if (snapshot instanceof Error) throw snapshot;
       return snapshot.buffer;
     },
-    sendOutputReport() {},
+    sendOutputReport(id, data) {
+      if (id === 0x80) lights = new Uint8Array(data).slice();
+    },
   };
   const mapping = runInNewContext(bundle + "\nTraktorZ1MK2", { engine, controller, console });
   mapping.init("Z1", false);
   const send = (data = report) => mapping.incomingData(data.slice(), data.length);
-  return { send, writes, reads, values };
+  function tick(count = 1) {
+    for (let i = 0; i < count; i++) refreshLights();
+    return lights;
+  }
+  return { send, writes, reads, values, tick };
 }
+
+test("only the Auto DJ top assignment mirrors Mixxx in the theme color", () => {
+  const { values, tick, writes } = connect({
+    settings: { topButtonPush: "toggleAutoDJ", colorTheme: "green" },
+  });
+  assert.equal(tick(0)[22], 0x1c);
+  values.set("[AutoDJ],enabled", 1);
+  assert.equal(tick()[22], 0x1e);
+  values.set("[AutoDJ],enabled", 0);
+  assert.equal(tick()[22], 0x1c);
+  assert.deepEqual(writes, []);
+  const other = connect();
+  other.values.set("[AutoDJ],enabled", 1);
+  assert.equal(other.tick()[22], 0);
+});
+
+const playSettings = { stemModeButtonPush: "play", colorStemsSwitch: "red" };
+const dim = 0x04;
+const bright = 0x06;
+
+function pausedDecks(settings = playSettings) {
+  const { tick, values, writes } = connect({ settings });
+  for (const deck of [1, 2]) {
+    values.set(`[Channel${deck}],track_loaded`, 1);
+    values.set(`[Channel${deck}],volume`, 0.5);
+    values.set(`[Channel${deck}],orientation`, deck === 1 ? 0 : 2);
+  }
+  function stems(count) {
+    const lights = tick(count);
+    return [lights[21], lights[24]];
+  }
+  return { stems, values, writes };
+}
+
+test("paused Stem Play lights pulse together every 60 ticks and follow routing", () => {
+  const { stems, values, writes } = pausedDecks();
+  assert.deepEqual(stems(29), [dim, dim]);
+  assert.deepEqual(stems(), [bright, bright]);
+  assert.deepEqual(stems(29), [bright, bright]);
+  assert.deepEqual(stems(), [dim, dim]);
+  values.set("[Master],crossfader", -1);
+  assert.deepEqual(stems(30), [bright, dim]);
+  values.set("[Master],crossfader", 1);
+  assert.deepEqual(stems(), [dim, bright]);
+  values.set("[Master],crossfader", 0.9);
+  assert.deepEqual(stems(), [bright, bright]);
+  values.set("[Master],crossfader", 1);
+  values.set("[Mixer Profile],xFaderReverse", 1);
+  assert.deepEqual(stems(), [bright, dim]);
+  values.set("[Channel2],orientation", 1);
+  assert.deepEqual(stems(), [bright, bright]);
+  assert.deepEqual(writes, []);
+});
+
+test("empty, muted and closed channels stay dim while playing stays bright", () => {
+  const { stems, values } = pausedDecks();
+  values.set("[Channel1],track_loaded", 0);
+  values.set("[Channel2],volume", 0);
+  assert.deepEqual(stems(30), [dim, dim]);
+  values.set("[Channel1],track_loaded", 1);
+  values.set("[Channel1],mute", 1);
+  values.set("[Channel2],play", 1);
+  assert.deepEqual(stems(), [dim, bright]);
+  assert.deepEqual(stems(30), [dim, bright]);
+  const other = pausedDecks({ colorStemsSwitch: "red" });
+  assert.deepEqual(other.stems(30), [dim, dim]);
+});
 
 const optIn = { syncPositionsOnConnect: true };
 

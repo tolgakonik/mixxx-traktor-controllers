@@ -85,6 +85,7 @@ export type ControllerKnobName =
  * - *bottomLed6* - Bottom LED 6 light (rearmost)
  */
 export type ControllerColoredLightName =
+  | "top"
   | "eqModeSwitch"
   | "stemModeSwitch"
   | "fxToggle"
@@ -256,6 +257,10 @@ class ControllerLights {
     switch (group) {
       case "main":
         switch (name) {
+          case "top":
+            // Candidate deck switch LED, byte 24 including the report ID.
+            this.data[22] = colorCode(color);
+            return;
           case "fx1":
             this.data[27] = colorCode(color);
             return;
