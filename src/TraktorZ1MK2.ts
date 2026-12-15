@@ -8,6 +8,9 @@ import {
   ControllerKnobName,
 } from "./Z1MK2Controller";
 
+const LIGHT_INTERVAL_MS = 25;
+const MIN_REMAINING_SECONDS = 0.1;
+const PULSE_TICKS = 1500 / LIGHT_INTERVAL_MS;
 const SCREEN_RESET_MS = 800;
 const SOFT_TAKEOVER_MARGIN = 0.05;
 
@@ -192,6 +195,8 @@ class TraktorZ1MK2Class {
 
   /** Timer to update the lights and animations. */
   lightsTimer?: engine.TimerID;
+  private pulseTick = 0;
+  private displayedAutoDJ?: boolean;
 
   /** Time offset for animations. */
   time = 0;
@@ -254,19 +259,21 @@ class TraktorZ1MK2Class {
     }
 
     this.syncLights();
-    this.lightsTimer = engine.beginTimer(25, () => {
+    this.lightsTimer = engine.beginTimer(LIGHT_INTERVAL_MS, () => {
+      this.pulseTick = (this.pulseTick + 1) % PULSE_TICKS;
       this.syncLights();
 
       const isAnyScreenAnimated = Object.values(this.screenStatuses).some(
         (status) => status.kind === "softTakeover",
       );
 
-      if (isAnyScreenAnimated) {
-        this.time++;
-        this.syncScreens();
-      } else if (this.time > 0) {
-        this.time = 0;
-      }
+      this.time = isAnyScreenAnimated ? this.time + 1 : 0;
+      // Changes from Mixxx can arrive without a controller input report.
+      const autoDJChanged =
+        this.config.topButtonPush === "toggleAutoDJ" &&
+        this.screenStatuses.main.kind === "home" &&
+        this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+      if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
     });
 
     this.syncScreens();
@@ -992,12 +999,38 @@ class TraktorZ1MK2Class {
     }
   }
 
+  private canPlayIntoMix(deck: string): boolean {
+    if (
+      !engine.getValue(deck, "track_loaded") ||
+      engine.getValue(deck, "volume") <= 0 ||
+      engine.getValue(deck, "mute")
+    ) return false;
+
+    // A finished track can remain loaded. Allow for a final position update
+    // just short of 1 without suppressing the entire end-of-track warning.
+    const duration = engine.getValue(deck, "duration");
+    const remaining = duration * (1 - engine.getValue(deck, "playposition"));
+    if (!(remaining > MIN_REMAINING_SECONDS)) return false;
+
+    const position = engine.getValue("[Master]", "crossfader");
+    const fade = engine.getValue("[Mixer Profile]", "xFaderReverse")
+      ? -position
+      : position;
+    switch (engine.getValue(deck, "orientation")) {
+      case 0: return fade < 1; // Left
+      case 1: return true; // Bypass
+      case 2: return fade > -1; // Right
+      default: return false;
+    }
+  }
+
   /**
    * For actions with an associated color, gets the light color for
    * that action. Otherwise, uses the provided theme color, dimming it
    * if appropriate.
    */
   private getActionLightColor(
+    name: ControllerColoredLightName,
     group: ControllerGroup,
     action: ButtonAction,
     defaultColor: string,
@@ -1078,11 +1111,13 @@ class TraktorZ1MK2Class {
           engine.getValue(this.getEngineGroup(group), "pfl") === 0,
         );
 
-      case "play":
-        return dimColorWhen(
-          defaultColor,
-          engine.getValue(this.getEngineGroup(group), "play") === 0,
-        );
+      case "play": {
+        const deck = this.getEngineGroup(group);
+        if (engine.getValue(deck, "play")) return defaultColor;
+        // The Z1 palette has two brightness levels. Keep both decks in phase.
+        const pulse = name === "stemModeSwitch" && this.canPlayIntoMix(deck);
+        return dimColorWhen(defaultColor, !pulse || this.pulseTick < PULSE_TICKS / 2);
+      }
       case "sync":
         return dimColorWhen(
           defaultColor,
@@ -1126,7 +1161,7 @@ class TraktorZ1MK2Class {
       defaultedColor(configColor, this.config.colorTheme),
       DEFAULT_Z1_MK2_CONFIG.colorTheme,
     );
-    color = this.getActionLightColor(group, action, color);
+    color = this.getActionLightColor(name, group, action, color);
     this.controller.lights.setColoredLight(group, name, color);
   }
 
@@ -1260,10 +1295,43 @@ class TraktorZ1MK2Class {
   }
 
   private drawHomeScreen(screen: TraktorScreen) {
+    screen.clear();
+    const recStatus = engine.getValue("[Recording]", "status");
+    if (recStatus > 0) {
+      screen.writeText({
+        text: recStatus > 1 ? "Recording" : "Init Rec..",
+        scale: 1,
+        x: 0,
+        y: 0,
+        width: 12,
+        height: 1,
+      });
+    }
+
+    if (this.config.topButtonPush === "toggleAutoDJ") {
+      this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
+      screen.writeText({
+        text: "AUTO DJ",
+        x: 29,
+        y: 16,
+        width: 7,
+        height: 1,
+        scale: 1,
+      });
+      screen.writeText({
+        text: this.displayedAutoDJ ? "ON" : "OFF",
+        x: this.displayedAutoDJ ? 44 : 34,
+        y: 32,
+        width: 3,
+        height: 1,
+        scale: 2,
+      });
+      return;
+    }
+
     const decksToggleLeft = this.controllerState.decksToggle.left;
     const decksToggleRight = this.controllerState.decksToggle.right;
 
-    screen.clear();
     if (decksToggleLeft) {
       screen.drawBox({
         x: 0,
@@ -1311,17 +1379,6 @@ class TraktorZ1MK2Class {
         x: 44,
         y: 32,
         width: 2,
-        height: 1,
-      });
-    }
-    const recStatus = engine.getValue("[Recording]", "status");
-    if (recStatus > 0) {
-      screen.writeText({
-        text: recStatus > 1 ? "Recording" : "Init Rec..",
-        scale: 1,
-        x: 0,
-        y: 0,
-        width: 12,
         height: 1,
       });
     }
