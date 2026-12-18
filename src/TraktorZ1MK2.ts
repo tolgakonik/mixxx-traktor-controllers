@@ -46,6 +46,7 @@ type ButtonAction =
 
 type TraktorZ1MK2Config = {
   syncPositionsOnConnect: boolean;
+  resyncQuickEffectPreset: number;
   mapMainGain: boolean;
   mapHeadphoneGain: boolean;
 
@@ -99,6 +100,7 @@ type TraktorZ1MK2Config = {
 
 const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
   syncPositionsOnConnect: true,
+  resyncQuickEffectPreset: 0,
   mapMainGain: false,
   mapHeadphoneGain: false,
 
@@ -166,7 +168,7 @@ type ControllerState = {
  * Stores display status for a screen.
  */
 type ScreenStatus =
-  | { kind: "synced" }
+  | { kind: "synced"; fxError: boolean }
   | {
       kind: "home";
     }
@@ -199,6 +201,7 @@ class TraktorZ1MK2Class {
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
   private displayedAutoDJ?: boolean;
+  private fxRestoreTimer?: engine.TimerID;
   private resyncHold?: {
     timer: engine.TimerID;
     start: Controller["currentMessage"];
@@ -313,6 +316,10 @@ class TraktorZ1MK2Class {
 
   public shutdown(): void {
     this.cancelResync();
+    if (this.fxRestoreTimer !== undefined) {
+      engine.stopTimer(this.fxRestoreTimer);
+      this.fxRestoreTimer = undefined;
+    }
     this.controllerState.shift = false;
     for (const group of ["main", "left", "right"] as const) {
       const timer = this.screenResetTimerIds[group];
@@ -579,15 +586,58 @@ class TraktorZ1MK2Class {
       if (this.resyncHold?.start !== start) return;
       // Consume the press before applying the latest report, even during playback.
       this.resyncHold = undefined;
-      this.handleKnobs(true);
-      this.screenStatuses.left = { kind: "home" };
-      this.screenStatuses.right = { kind: "home" };
-      this.screenStatuses.main = { kind: "synced" };
-      this.scheduleScreenReset("main", 1500);
-      this.syncLights();
-      this.syncScreens();
+      this.resyncMixer();
     }, true);
     this.resyncHold = { timer, start };
+  }
+
+  private resyncMixer() {
+    const preset = this.config.resyncQuickEffectPreset;
+    if (preset === 0) {
+      this.handleKnobs(true);
+      this.showResyncResult(false);
+      return;
+    }
+
+    // Mixxx exposes Quick Effect indexes, not names. Never send the physical
+    // FX values to the old effects while a different preset is loading.
+    this.handleKnobs(true, false);
+    const racks = (["left", "right"] as const).map(side => this.getFxRackGroup(side));
+    if (!Number.isInteger(preset) || preset < 1 ||
+        !racks.every(rack => preset < engine.getValue(rack, "num_chain_presets"))) {
+      this.showResyncResult(true);
+      return;
+    }
+
+    const needsPreset = (rack: string) =>
+      engine.getValue(rack, "loaded_chain_preset") !== preset;
+    const changed = racks.filter(needsPreset);
+    for (const rack of changed) {
+      engine.setValue(rack, "loaded_chain_preset", preset);
+    }
+
+    const finish = () => {
+      this.fxRestoreTimer = undefined;
+      const failed = racks.some(needsPreset) ||
+        racks[0] !== this.getFxRackGroup("left") || racks[1] !== this.getFxRackGroup("right");
+      if (!failed) {
+        this.syncFxKnob("left", true);
+        this.syncFxKnob("right", true);
+      }
+      this.showResyncResult(failed);
+    };
+    // As in switchFx, loading a preset resets super1. Wait one timer turn.
+    if (changed.length) this.fxRestoreTimer = engine.beginTimer(1, finish, true);
+    else finish();
+  }
+
+  private showResyncResult(fxError: boolean) {
+    this.screenStatuses.left = { kind: "home" };
+    this.screenStatuses.right = { kind: "home" };
+    this.screenStatuses.main = { kind: "synced", fxError };
+    this.scheduleScreenReset("main", 1500);
+    this.syncLights();
+    this.syncScreens();
   }
 
   private handleButtonDown({
@@ -804,7 +854,20 @@ class TraktorZ1MK2Class {
     this.handleButtonUp({ group, name, action });
   }
 
-  private handleKnobs(syncAll: boolean) {
+  private syncFxKnob(controllerGroup: Side, syncAll: boolean) {
+    this.syncKnobToEngine(syncAll, {
+      controllerGroup,
+      controllerKnobName: "fx",
+      label: "FX",
+      engineGroup: this.getFxRackGroup(controllerGroup),
+      engineName: "super1",
+      scale: "flat",
+      format: "signed",
+      showValueScreen: true,
+    });
+  }
+
+  private handleKnobs(syncAll: boolean, includeFx = true) {
     // Handle center knobs and sliders
     this.syncKnobToEngine(syncAll, {
       controllerGroup: "main",
@@ -858,7 +921,6 @@ class TraktorZ1MK2Class {
     for (const controllerGroup of ["left" as const, "right" as const]) {
       const engineGroup = this.getEngineGroup(controllerGroup);
       const eqRackGroup = this.getEqRackGroup(controllerGroup);
-      const fxRackGroup = this.getFxRackGroup(controllerGroup);
 
       // Sync EQ or Stem knobs
       if (this.controllerState.stemToggle[controllerGroup]) {
@@ -946,16 +1008,7 @@ class TraktorZ1MK2Class {
       }
 
       // Sync fx and fader knobs
-      this.syncKnobToEngine(syncAll, {
-        controllerGroup,
-        controllerKnobName: "fx",
-        label: "FX",
-        engineGroup: fxRackGroup,
-        engineName: "super1",
-        scale: "flat",
-        format: "signed",
-        showValueScreen: true,
-      });
+      if (includeFx && this.fxRestoreTimer === undefined) this.syncFxKnob(controllerGroup, syncAll);
       this.syncKnobToEngine(syncAll, {
         controllerGroup,
         controllerKnobName: "fader",
@@ -1359,7 +1412,7 @@ class TraktorZ1MK2Class {
 
     if (this.screenStatuses.main.kind === "synced") {
       screen.writeText({
-        text: "SYNCED",
+        text: this.screenStatuses.main.fxError ? "FX ERR" : "SYNCED",
         x: 4,
         y: 24,
         width: 6,

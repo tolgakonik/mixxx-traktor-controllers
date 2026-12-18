@@ -149,6 +149,11 @@
                 <value label="Disabled">disabled</value>
             </option>
         </group>
+        <group label="Shift Resync">
+            <option variable="resyncQuickEffectPreset" label="Quick Effect preset number (0 keeps current)" type="integer" min="0" max="9999" default="0">
+                <description>For AULowpass, enter its position in the Quick Effect list, counting the first non-empty entry as 1. Check again after reordering. Holding Shift changes both mapped decks even during playback.</description>
+            </option>
+        </group>
         <group label="EQ Mode Button">
             <option
                 variable="eqModeButtonPush"

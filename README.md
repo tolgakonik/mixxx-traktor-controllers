@@ -67,6 +67,24 @@ you release Shift. Choose **Shift** for modifier use only.
 **Top Button → Toggle Auto DJ** is the default and acts immediately on press.
 It has no hold gesture.
 
+### Restore AULowpass on Shift hold
+
+Mixxx 2.5 exposes the Quick Effect preset number to controller scripts. The
+number depends on your Quick Effect order. In the deck's Quick Effect menu,
+count from 1 for the first preset after the empty entry. Enter the number for
+**AULowpass** under **Shift Resync → Quick Effect preset number**. The
+portable default of 0 keeps each deck's current preset.
+
+Test with playback stopped. Choose a different Quick Effect, hold Shift alone
+for two seconds, and check both assigned decks for AULowpass. The fourth knob
+below each EQ controls the preset's super knob. The mapping leaves the FX
+on/off switches alone. Startup and short Shift presses do not recall presets.
+
+**Recheck the number after changing the Quick Effect list.** A different
+preset at the same number cannot be detected by name. If the number is out
+of range or selection cannot be confirmed, the OLED shows **FX ERR**. The
+other mixer controls still sync, but the FX knob positions are skipped.
+
 ## Development
 
 ### Building

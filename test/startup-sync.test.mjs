@@ -16,7 +16,10 @@ topPressed[1] = 0x04;
 const shiftPressed = report.slice();
 shiftPressed[2] = 0x08;
 
-function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
+const fxLeft = "[QuickEffectRack1_[Channel1]]";
+const fxRight = "[QuickEffectRack1_[Channel2]]";
+
+function connect({ settings = {}, snapshot = report, playingDeck, presetCounts = [] } = {}) {
   let timerId = 0;
   const timers = new Map();
   function pending(ms) {
@@ -37,11 +40,16 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
   const writes = [];
   const reads = [];
   const values = new Map([["[App],num_decks", 4]]);
+  presetCounts.forEach((count, i) => {
+    values.set(`[QuickEffectRack1_[Channel${i + 1}]],num_chain_presets`, count);
+  });
   if (playingDeck) values.set(`[Channel${playingDeck}],play`, 1);
   const engine = {
     getSetting: (key) => settings[key],
     getValue: (group, key) => values.get(`${group},${key}`) ?? 0,
     setValue(group, key, value) {
+      // Loading a preset can reset the Quick Effect knob in Mixxx.
+      if (key === "loaded_chain_preset") values.set(`${group},super1`, 0);
       values.set(`${group},${key}`, value);
       writes.push(`${group},${key}`);
     },
@@ -170,6 +178,106 @@ test("holding Shift for two seconds during playback syncs once without toggling 
   assert.ok(centerText.some(({ text }) => text === "SYNCED"));
   fireOnce(1500);
   assert.deepEqual(centerText.map(({ text }) => text), ["AUTO DJ", "ON"]);
+});
+
+test("startup and a Shift tap do not recall a configured Quick Effect preset", () => {
+  const { send, writes, values } = connect({
+    settings: { resyncQuickEffectPreset: 3 },
+    presetCounts: [6, 6],
+  });
+  assert.ok(!writes.some((key) => key.endsWith(",loaded_chain_preset")));
+  assert.equal(values.get(`${fxLeft},super1`), 4 / 15);
+  assert.equal(values.get(`${fxRight},super1`), 9 / 15);
+  writes.length = 0;
+  send(shiftPressed);
+  send();
+  assert.deepEqual(writes, []);
+});
+
+test("a Shift hold recalls presets only on assigned decks before applying their FX knobs", () => {
+  const { send, fireOnce, writes, values, pending } = connect({
+    playingDeck: 1,
+    settings: { resyncQuickEffectPreset: 3 },
+    presetCounts: [6, 6, 6, 6],
+  });
+  send(shiftPressed);
+  assert.deepEqual(writes, []);
+  fireOnce(2000);
+  fireOnce(1);
+  const presets = writes.filter((key) => key.endsWith(",loaded_chain_preset"));
+  assert.deepEqual(presets.sort(), [`${fxLeft},loaded_chain_preset`, `${fxRight},loaded_chain_preset`]);
+  for (const [rack, position] of [[fxLeft, 4 / 15], [fxRight, 9 / 15]]) {
+    assert.equal(values.get(`${rack},loaded_chain_preset`), 3);
+    assert.ok(writes.indexOf(`${rack},super1`) > writes.indexOf(`${rack},loaded_chain_preset`));
+    assert.equal(values.get(`${rack},super1`), position);
+  }
+
+  send();
+  values.set(`${fxRight},loaded_chain_preset`, 1);
+  writes.length = 0;
+  send(shiftPressed);
+  fireOnce(2000);
+  fireOnce(1);
+  assert.deepEqual(writes.filter((key) => key.endsWith(",loaded_chain_preset")), [`${fxRight},loaded_chain_preset`]);
+  assert.ok(writes.includes(`${fxLeft},super1`));
+
+  send();
+  writes.length = 0;
+  send(shiftPressed);
+  fireOnce(2000);
+  assert.equal(pending(1).length, 0);
+  assert.ok(!writes.some((key) => key.endsWith(",loaded_chain_preset")));
+  assert.ok(writes.includes(`${fxLeft},super1`));
+  assert.ok(writes.includes(`${fxRight},super1`));
+});
+
+test("unconfirmed selection skips both FX positions and reports FX ERR", () => {
+  const { send, fireOnce, writes, values, centerText } = connect({
+    playingDeck: 1,
+    settings: { resyncQuickEffectPreset: 3 },
+    presetCounts: [6, 6],
+  });
+  send(shiftPressed);
+  fireOnce(2000);
+  values.set(`${fxRight},loaded_chain_preset`, 2);
+  fireOnce(1);
+  assert.ok(!writes.some(key => key.endsWith(",super1")));
+  assert.ok(centerText.some(({ text }) => text === "FX ERR"));
+});
+
+test("preset zero preserves both selected effects while syncing the FX knobs", () => {
+  const { send, fireOnce, writes, values } = connect({
+    playingDeck: 1,
+    settings: { resyncQuickEffectPreset: 0 },
+    presetCounts: [6, 6],
+  });
+  values.set(`${fxLeft},loaded_chain_preset`, 2);
+  values.set(`${fxRight},loaded_chain_preset`, 4);
+  send(shiftPressed);
+  fireOnce(2000);
+  assert.ok(!writes.some((key) => key.endsWith(",loaded_chain_preset")));
+  assert.equal(values.get(`${fxLeft},super1`), 4 / 15);
+  assert.equal(values.get(`${fxRight},super1`), 9 / 15);
+});
+
+test("invalid preset on either deck protects both FX racks but syncs other controls", () => {
+  for (const [resyncQuickEffectPreset, presetCounts] of [
+    [3, [3, 6]], [3, [6, 3]], [-1, [6, 6]], [1.5, [6, 6]],
+  ]) {
+    const { send, fireOnce, writes, values, centerText, pending } = connect({
+      playingDeck: 1,
+      settings: { resyncQuickEffectPreset },
+      presetCounts,
+    });
+    send(shiftPressed);
+    fireOnce(2000);
+    assert.equal(pending(1).length, 0);
+    assert.deepEqual(writes.filter((key) => key.startsWith("[QuickEffectRack")), []);
+    assert.equal(writes.length, 12);
+    assert.equal(values.get("[Master],crossfader"), 1);
+    assert.equal(values.get("[Channel1],volume"), 13 / 15);
+    assert.ok(centerText.some(({ text }) => text === "FX ERR"));
+  }
 });
 
 test("manual resync uses the latest report even with startup off, then restores pickup", () => {
