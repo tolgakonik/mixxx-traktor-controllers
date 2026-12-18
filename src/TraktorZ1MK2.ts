@@ -16,11 +16,11 @@ const SOFT_TAKEOVER_MARGIN = 0.05;
 
 type ButtonAction =
   | "shift"
+  | "shiftWithResync"
   | "toggleDecks"
   | "toggleEqStem"
   | "toggleRecording"
   | "toggleAutoDJ"
-  | "toggleAutoDJWithResync"
   | "toggleLive"
   | "fx1"
   | "fx2"
@@ -110,12 +110,12 @@ const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
   fxButton3ShiftPush: "fx3",
   fxButton4Push: "fx4",
   fxButton4ShiftPush: "fx4",
-  filterButtonPush: "fx5",
+  filterButtonPush: "shiftWithResync",
   eqModeButtonPush: "selectEqMode",
   eqModeButtonShiftPush: "selectEqMode",
   stemModeButtonPush: "selectStemMode",
   stemModeButtonShiftPush: "selectStemMode",
-  topButtonPush: "toggleAutoDJWithResync",
+  topButtonPush: "toggleAutoDJ",
   fxTogglePush: "toggleFx",
   fxToggleShiftPush: "toggleFx",
   prelistenTogglePush: "togglePrelisten",
@@ -199,12 +199,10 @@ class TraktorZ1MK2Class {
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
   private displayedAutoDJ?: boolean;
-  private resyncTimer?: engine.TimerID;
-
-  private get showsAutoDJ(): boolean {
-    return this.config.topButtonPush === "toggleAutoDJ" ||
-      this.config.topButtonPush === "toggleAutoDJWithResync";
-  }
+  private resyncHold?: {
+    timer: engine.TimerID;
+    start: Controller["currentMessage"];
+  };
 
   /** Time offset for animations. */
   time = 0;
@@ -278,7 +276,7 @@ class TraktorZ1MK2Class {
       this.time = isAnyScreenAnimated ? this.time + 1 : 0;
       // Changes from Mixxx can arrive without a controller input report.
       const autoDJChanged =
-        this.showsAutoDJ &&
+        this.config.topButtonPush === "toggleAutoDJ" &&
         this.screenStatuses.main.kind === "home" &&
         this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
       if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
@@ -290,6 +288,9 @@ class TraktorZ1MK2Class {
   public incomingData(data: Uint8Array, _length: number): void {
     this.applyMixerReport(data);
     this.handleButtons();
+    if (this.resyncHold && !this.controller.currentMessage.isFilterHold(this.resyncHold.start)) {
+      this.cancelResync();
+    }
     this.syncLights();
     this.syncScreens();
   }
@@ -312,6 +313,7 @@ class TraktorZ1MK2Class {
 
   public shutdown(): void {
     this.cancelResync();
+    this.controllerState.shift = false;
     for (const group of ["main", "left", "right"] as const) {
       const timer = this.screenResetTimerIds[group];
       if (timer !== undefined) engine.stopTimer(timer);
@@ -565,16 +567,18 @@ class TraktorZ1MK2Class {
   }
 
   private cancelResync() {
-    if (this.resyncTimer !== undefined) {
-      engine.stopTimer(this.resyncTimer);
-      this.resyncTimer = undefined;
+    if (this.resyncHold) {
+      engine.stopTimer(this.resyncHold.timer);
+      this.resyncHold = undefined;
     }
   }
 
   private startResyncHold() {
-    this.resyncTimer = engine.beginTimer(2000, () => {
+    const start = this.controller.currentMessage;
+    const timer = engine.beginTimer(2000, () => {
+      if (this.resyncHold?.start !== start) return;
       // Consume the press before applying the latest report, even during playback.
-      this.resyncTimer = undefined;
+      this.resyncHold = undefined;
       this.handleKnobs(true);
       this.screenStatuses.left = { kind: "home" };
       this.screenStatuses.right = { kind: "home" };
@@ -583,6 +587,7 @@ class TraktorZ1MK2Class {
       this.syncLights();
       this.syncScreens();
     }, true);
+    this.resyncHold = { timer, start };
   }
 
   private handleButtonDown({
@@ -601,8 +606,10 @@ class TraktorZ1MK2Class {
     switch (group) {
       case "main":
         switch (action) {
+          case "shiftWithResync":
           case "shift":
             this.controllerState.shift = true;
+            if (action === "shiftWithResync") this.startResyncHold();
             break;
           case "toggleDecks": {
             const newValue =
@@ -625,9 +632,6 @@ class TraktorZ1MK2Class {
             break;
           case "toggleLive":
             this.toggleEngineBoolean("[Shoutcast]", "enabled");
-            break;
-          case "toggleAutoDJWithResync":
-            this.startResyncHold();
             break;
           case "toggleAutoDJ":
             this.toggleEngineBoolean("[AutoDJ]", "enabled");
@@ -739,14 +743,9 @@ class TraktorZ1MK2Class {
     switch (group) {
       case "main":
         switch (action) {
-          case "toggleAutoDJWithResync":
-            // A completed hold or a button held at startup has no pending tap.
-            if (this.resyncTimer !== undefined) {
-              this.cancelResync();
-              this.toggleEngineBoolean("[AutoDJ]", "enabled");
-            }
-            break;
+          case "shiftWithResync":
           case "shift":
+            this.cancelResync();
             this.controllerState.shift = false;
             break;
           case "toggleRecording":
@@ -971,7 +970,7 @@ class TraktorZ1MK2Class {
   }
 
   private handleButtons() {
-    const { shift } = this.controllerState;
+    const wasShifted = this.controllerState.shift;
 
     // Handle main group buttons
     this.handleButton({
@@ -984,6 +983,8 @@ class TraktorZ1MK2Class {
       name: "fxFilter",
       action: this.config.filterButtonPush,
     });
+    // A chord can arrive or be released in a single HID report.
+    const shift = wasShifted || this.controllerState.shift;
     this.handleButton({
       group: "main",
       name: "fx1",
@@ -1083,6 +1084,7 @@ class TraktorZ1MK2Class {
     defaultColor: string,
   ): string {
     switch (action) {
+      case "shiftWithResync":
       case "shift":
         return dimColorWhen(
           defaultedColor(
@@ -1367,7 +1369,7 @@ class TraktorZ1MK2Class {
       return;
     }
 
-    if (this.showsAutoDJ) {
+    if (this.config.topButtonPush === "toggleAutoDJ") {
       this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
       screen.writeText({
         text: "AUTO DJ",

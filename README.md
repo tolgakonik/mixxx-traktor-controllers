@@ -49,20 +49,23 @@ for movement before reporting its positions, moving one knob or fader syncs them
 all. Connecting during playback skips the startup sync. Soft takeover still
 applies to subsequent movements and deck changes.
 
-## Top button
+## Shift and manual resync
 
-Under **Preferences → Controllers → Z1 MK2 → Top Button**, choose
-**Toggle Auto DJ / Hold to Resync** (the default). If you previously saved
-another assignment, select this option to enable the hold gesture.
+In the Z1 MK2 controller preferences, set **FX Select Buttons → Filter Button
+Push** to **Shift / Hold to Resync**. This is the new default. Check this setting
+if you previously saved **Shift** or **Select FX 5**.
 
-- Tap and release to toggle Auto DJ.
-- Hold for two seconds to apply the current mapped knobs and faders once.
-  The center screen shows **SYNCED**. Releasing leaves Auto DJ unchanged.
-  Soft takeover resumes after the sync.
+Hold the Filter button alone for two seconds. Mixxx immediately adopts the
+mapped positions once, even during playback or with startup sync disabled.
+**Check levels and the crossfader first. The sound can change abruptly.**
+The center display shows **SYNCED** for 1.5 seconds. Soft takeover resumes.
 
-**The hold works during playback**, even with startup sync disabled. Check
-the physical levels and crossfader first, as the sound can change abruptly.
-Select **Toggle Auto DJ** for immediate toggling on press without resync.
+Shift works immediately as a modifier. Releasing early, using another button,
+or moving a knob or fader more than 5% of its travel cancels the hold until
+you release Shift. Choose **Shift** for modifier use only.
+
+**Top Button → Toggle Auto DJ** is the default and acts immediately on press.
+It has no hold gesture.
 
 ## Development
 

@@ -13,6 +13,8 @@ for (let index = 0; index < 16; index++) {
 
 const topPressed = report.slice();
 topPressed[1] = 0x04;
+const shiftPressed = report.slice();
+shiftPressed[2] = 0x08;
 
 function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
   let timerId = 0;
@@ -87,22 +89,72 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
     shutdown: () => mapping.shutdown() };
 }
 
-test("the default top button toggles Auto DJ on release and cancels the hold", () => {
+test("the default top button toggles Auto DJ immediately without arming a hold", () => {
   const { send, writes, pending, centerText } = connect({ playingDeck: 1 });
   send(topPressed);
-  assert.deepEqual(writes, []);
+  assert.deepEqual(writes, ["[AutoDJ],enabled"]);
+  assert.equal(pending(2000).length, 0);
+  assert.ok(centerText.some(({ text }) => text === "ON"));
+  send();
+  assert.deepEqual(writes, ["[AutoDJ],enabled"]);
+});
+
+test("releasing Shift early cancels sync without writing", () => {
+  const { send, writes, pending } = connect({ playingDeck: 1 });
+  send(shiftPressed);
   assert.equal(pending(2000).length, 1);
   send();
   assert.equal(pending(2000).length, 0);
-  assert.deepEqual(writes, ["[AutoDJ],enabled"]);
-  assert.ok(centerText.some(({ text }) => text === "ON"));
+  assert.deepEqual(writes, []);
 });
 
-test("holding the top button for two seconds during playback syncs once without toggling Auto DJ", () => {
+test("Shift combinations cancel sync until release, including simultaneous presses", () => {
+  const combo = shiftPressed.slice();
+  combo[1] = 0x80; // FX1
+  for (const simultaneous of [false, true]) {
+    const { send, writes, pending } = connect({
+      playingDeck: 1,
+      settings: { fxButton1ShiftPush: "toggleRecording" },
+    });
+    if (!simultaneous) send(shiftPressed);
+    send(combo);
+    assert.equal(pending(2000).length, 0);
+    assert.deepEqual(writes, ["[Recording],toggle_recording"]);
+    send(simultaneous ? report : shiftPressed);
+    assert.equal(writes.length, 2); // Release the same shifted action.
+    assert.equal(pending(2000).length, 0);
+    send();
+    send(shiftPressed);
+    assert.equal(pending(2000).length, 1);
+  }
+});
+
+test("large movement cancels Shift sync until release", () => {
+  const { send, pending } = connect({ playingDeck: 1 });
+  send(shiftPressed);
+  assert.equal(pending(2000).length, 1);
+  const moved = shiftPressed.slice();
+  moved[33] = moved[34] = 0;
+  send(moved);
+  assert.equal(pending(2000).length, 0);
+  send(shiftPressed);
+  assert.equal(pending(2000).length, 0);
+});
+
+test("legacy Shift and FX5 assignments never arm sync", () => {
+  for (const filterButtonPush of ["shift", "fx5"]) {
+    const { send, pending, values } = connect({ playingDeck: 1, settings: { filterButtonPush } });
+    values.set("[QuickEffectRack1_[Channel1]],num_chain_presets", 6);
+    send(shiftPressed);
+    assert.equal(pending(2000).length, 0);
+  }
+});
+
+test("holding Shift for two seconds during playback syncs once without toggling Auto DJ", () => {
   const { send, values, writes, pending, fireOnce, centerText } = connect({ playingDeck: 1 });
   values.set("[AutoDJ],enabled", 1);
-  send(topPressed);
-  send(topPressed);
+  send(shiftPressed);
+  send(shiftPressed);
   assert.deepEqual(writes, []);
   fireOnce(2000);
   assert.equal(writes.length, 14);
@@ -111,7 +163,7 @@ test("holding the top button for two seconds during playback syncs once without 
   assert.equal(values.get("[Channel1],volume"), 13 / 15);
   assert.ok(!writes.includes("[AutoDJ],enabled"));
   writes.length = 0;
-  send(topPressed);
+  send(shiftPressed);
   send();
   assert.equal(pending(2000).length, 0);
   assert.deepEqual(writes, []);
@@ -124,25 +176,25 @@ test("manual resync uses the latest report even with startup off, then restores 
   const { send, values, writes, fireOnce } = connect({
     settings: { syncPositionsOnConnect: false },
   });
-  send(topPressed);
-  const moved = topPressed.slice();
-  moved[33] = moved[34] = 0;
+  send(shiftPressed);
+  const moved = shiftPressed.slice();
+  moved[33] -= 64;
   send(moved);
   assert.deepEqual(writes, []);
   fireOnce(2000);
-  assert.equal(values.get("[Master],crossfader"), -1);
+  assert.equal(values.get("[Master],crossfader"), ((4095 - 64) / 4095) * 2 - 1);
   writes.length = 0;
-  moved[1] = 0;
+  moved[2] = 0;
   send(moved);
-  values.set("[Master],crossfader", 1);
+  values.set("[Master],crossfader", -1);
   moved[33] = 127;
   send(moved);
   assert.deepEqual(writes, []);
 });
 
-test("shutdown cancels a pending top button hold", () => {
+test("shutdown cancels a pending Shift hold", () => {
   const { send, pending, shutdown, writes } = connect({ playingDeck: 1 });
-  send(topPressed);
+  send(shiftPressed);
   assert.equal(pending(2000).length, 1);
   shutdown();
   assert.equal(pending(2000).length, 0);

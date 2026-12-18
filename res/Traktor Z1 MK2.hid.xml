@@ -140,8 +140,10 @@
             <option
                 variable="filterButtonPush"
                 label="Filter Button Push"
+                description="Hold Shift alone for 2 seconds with resync selected to apply mapped positions even during playback. Levels can jump. Using another button cancels the hold."
                 type="enum"
             >
+                <value label="Shift / Hold to Resync" default="true">shiftWithResync</value>
                 <value label="Select FX 5">fx5</value>
                 <value label="Shift">shift</value>
                 <value label="Disabled">disabled</value>
@@ -215,12 +217,10 @@
             <option
                 variable="topButtonPush"
                 label="Top Button Push"
-                description="With resync selected, tap to toggle Auto DJ or hold for 2 seconds to apply mapped positions immediately, even during playback. Volume and crossfader levels can jump."
                 type="enum"
             >
-                <value label="Toggle Auto DJ / Hold to Resync" default="true">toggleAutoDJWithResync</value>
+                <value label="Toggle Auto DJ" default="true">toggleAutoDJ</value>
                 <value label="Toggle Decks AB/CD">toggleDecks</value>
-                <value label="Toggle Auto DJ">toggleAutoDJ</value>
                 <value label="Toggle Eq/Stem">toggleEqStem</value>
                 <value label="Toggle Recording">toggleRecording</value>
                 <value label="Toggle Live Streaming">toggleLive</value>
