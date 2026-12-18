@@ -23,7 +23,7 @@ function connect({ settings = {}, snapshot = report, playingDeck, presetCounts =
   let timerId = 0;
   const timers = new Map();
   function pending(ms) {
-    return [...timers.values()].filter((timer) => timer.ms === ms);
+    return [...timers.values()].filter((timer) => timer.ms === ms && timer.once);
   }
   function fireOnce(ms) {
     const matches = pending(ms);
@@ -54,7 +54,7 @@ function connect({ settings = {}, snapshot = report, playingDeck, presetCounts =
       writes.push(`${group},${key}`);
     },
     beginTimer(ms, callback, once) {
-      if (ms === 25) refreshLights = callback;
+      if (ms === 25 && !once) refreshLights = callback;
       if (ms === 20 && once) callback(); // Finish the OLED send cooldown.
       const id = ++timerId;
       if (ms !== 20) timers.set(id, { id, ms, callback, once });
@@ -158,6 +158,57 @@ test("legacy Shift and FX5 assignments never arm sync", () => {
   }
 });
 
+function connectFx5() {
+  return connect({
+    playingDeck: 1,
+    settings: { filterButtonPush: "fx5" },
+    presetCounts: [6, 6, 6, 6],
+  });
+}
+
+for (const delayed of [true, false]) {
+  test(`one FX5 press restores both knobs after ${delayed ? "delayed selection" : "a late reset"}`, () => {
+    const { send, values, fireOnce, writes } = connectFx5();
+    send(shiftPressed);
+    send();
+    for (const rack of [fxLeft, fxRight]) {
+      assert.equal(values.get(`${rack},loaded_chain_preset`), 5);
+      if (delayed) values.set(`${rack},loaded_chain_preset`, 0);
+    }
+    fireOnce(1);
+    if (!delayed) {
+      assert.equal(values.get(`${fxLeft},super1`), 4 / 15);
+      assert.equal(values.get(`${fxRight},super1`), 9 / 15);
+    }
+    for (const rack of [fxLeft, fxRight]) {
+      values.set(`${rack},loaded_chain_preset`, 5);
+      values.set(`${rack},super1`, 0);
+      assert.equal(writes.filter((key) => key === `${rack},loaded_chain_preset`).length, 1);
+    }
+    fireOnce(25);
+    assert.equal(values.get(`${fxLeft},super1`), 4 / 15);
+    assert.equal(values.get(`${fxRight},super1`), 9 / 15);
+  });
+}
+
+test("FX5 skips reloading an already selected preset", () => {
+  const { send, values, writes } = connectFx5();
+  for (let deck = 1; deck <= 4; deck++) {
+    values.set(`[QuickEffectRack1_[Channel${deck}]],loaded_chain_preset`, 5);
+  }
+  send(shiftPressed);
+  assert.ok(!writes.some((key) => key.endsWith(",loaded_chain_preset")));
+});
+
+test("shutdown cancels the FX5 follow-up", () => {
+  const { send, fireOnce, pending, shutdown } = connectFx5();
+  send(shiftPressed);
+  fireOnce(1);
+  assert.equal(pending(25).length, 1);
+  shutdown();
+  assert.equal(pending(25).length, 0);
+});
+
 test("holding Shift for two seconds during playback syncs once without toggling Auto DJ", () => {
   const { send, values, writes, pending, fireOnce, centerText } = connect({ playingDeck: 1 });
   values.set("[AutoDJ],enabled", 1);
@@ -231,12 +282,36 @@ test("a Shift hold recalls presets only on assigned decks before applying their 
   assert.ok(writes.includes(`${fxRight},super1`));
 });
 
+test("the built Shift default restores physical positions after a late preset reset", () => {
+  const xml = readFileSync(new URL("../dist/Traktor Z1 MK2.hid.xml", import.meta.url), "utf8");
+  const preset = Number(xml.match(/variable="resyncQuickEffectPreset"[^>]*default="(\d+)"/)[1]);
+  const { send, values, fireOnce, centerText } = connect({
+    settings: { resyncQuickEffectPreset: preset },
+    playingDeck: 1,
+    presetCounts: [preset + 1, preset + 1],
+  });
+  send(shiftPressed);
+  fireOnce(2000);
+  if (preset) {
+    fireOnce(1);
+    values.set(`${fxLeft},super1`, 0);
+    fireOnce(25);
+    fireOnce(25);
+    assert.equal(values.get(`${fxLeft},loaded_chain_preset`), preset);
+    assert.equal(values.get(`${fxRight},loaded_chain_preset`), preset);
+  }
+  assert.equal(values.get(`${fxLeft},super1`), 4 / 15);
+  assert.equal(values.get(`${fxRight},super1`), 9 / 15);
+  assert.ok(centerText.some(({ text }) => text === "SYNCED"));
+});
+
 test("unconfirmed selection skips both FX positions and reports FX ERR", () => {
   const { send, fireOnce, writes, values, centerText } = connect({
     playingDeck: 1,
     settings: { resyncQuickEffectPreset: 3 },
     presetCounts: [6, 6],
   });
+  values.set(`${fxRight},loaded_chain_preset`, 1);
   send(shiftPressed);
   fireOnce(2000);
   values.set(`${fxRight},loaded_chain_preset`, 2);

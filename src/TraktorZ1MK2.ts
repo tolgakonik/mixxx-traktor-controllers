@@ -316,10 +316,7 @@ class TraktorZ1MK2Class {
 
   public shutdown(): void {
     this.cancelResync();
-    if (this.fxRestoreTimer !== undefined) {
-      engine.stopTimer(this.fxRestoreTimer);
-      this.fxRestoreTimer = undefined;
-    }
+    this.cancelFxRestore();
     this.controllerState.shift = false;
     for (const group of ["main", "left", "right"] as const) {
       const timer = this.screenResetTimerIds[group];
@@ -526,51 +523,66 @@ class TraktorZ1MK2Class {
     return `[QuickEffectRack1_${this.getEngineGroup(group)}]`;
   }
 
-  private switchFx(fx: number) {
-    const numChainPresets = engine.getValue(
-      this.getFxRackGroup("left"),
-      "num_chain_presets",
-    );
-    if (fx >= numChainPresets) {
-      console.warn(
-        `Attempt to load quick effect chain preset ${fx}/${numChainPresets}, but no such preset exists`,
-      );
+  private cancelFxRestore() {
+    if (this.fxRestoreTimer !== undefined) {
+      engine.stopTimer(this.fxRestoreTimer);
+      this.fxRestoreTimer = undefined;
+    }
+  }
+
+  private switchFx(preset: number, resync = false) {
+    this.cancelFxRestore();
+    const sides = ["left", "right"] as const;
+    const racks = sides.map(side => this.getFxRackGroup(side));
+    const selected = (rack: string) => engine.getValue(rack, "loaded_chain_preset");
+    const finish = (failed: boolean) => {
+      this.fxRestoreTimer = undefined;
+      if (resync || failed) this.showResyncResult(failed);
+    };
+    if (!Number.isInteger(preset) || preset < 1 ||
+        !racks.every(rack => preset < engine.getValue(rack, "num_chain_presets"))) {
+      finish(true);
       return;
     }
 
-    if (this.isDebugging) {
-      console.debug(`Loading quick FX chain preset ${fx}/${numChainPresets}`);
-    }
-    for (const channel of [
-      "[Channel1]",
-      "[Channel2]",
-      "[Channel3]",
-      "[Channel4]",
-    ]) {
-      engine.setValue(
-        `[QuickEffectRack1_${channel}]`,
-        "loaded_chain_preset",
-        fx,
-      );
+    const previous = racks.map(selected);
+    // FX buttons select across decks. A Shift reset only touches the mapped pair.
+    const targets = resync ? racks : [1, 2, 3, 4].map(n => `[QuickEffectRack1_[Channel${n}]]`);
+    for (const rack of targets) {
+      if (selected(rack) !== preset) engine.setValue(rack, "loaded_chain_preset", preset);
     }
 
-    // Workaround for FX super value being lost when preset switched
-    engine.beginTimer(
-      1,
-      () => {
-        for (const group of ["left" as const, "right" as const]) {
-          engine.setValue(
-            this.getFxRackGroup(group),
-            "super1",
-            this.scaleValue(
-              this.controller.currentMessage.getKnobValue(group, "fx"),
-              "flat",
-            ),
-          );
+    // Mixxx can publish the preset index before resetting super1. Check again
+    // after applying the physical values, without reloading the preset.
+    let retries = 8;
+    let applied = false;
+    const restore = () => {
+      const current = racks.map(selected);
+      if (sides.some((side, i) => this.getFxRackGroup(side) !== racks[i] ||
+          (current[i] !== preset && (applied || current[i] !== previous[i])))) {
+        finish(true);
+        return;
+      }
+      if (current.every(value => value === preset)) {
+        const matched = sides.every((side, i) =>
+          Math.abs(engine.getValue(racks[i], "super1") -
+            this.controller.currentMessage.getKnobValue(side, "fx")) < 0.0001);
+        if (applied && matched) {
+          finish(false);
+          return;
         }
-      },
-      true,
-    );
+        for (const side of sides) this.syncFxKnob(side, true);
+        applied = true;
+      }
+      if (retries-- > 0) this.fxRestoreTimer = engine.beginTimer(25, restore, true);
+      else finish(true);
+    };
+    if (previous.every(value => value === preset)) {
+      for (const side of sides) this.syncFxKnob(side, true);
+      finish(false);
+    } else {
+      this.fxRestoreTimer = engine.beginTimer(1, restore, true);
+    }
   }
 
   private cancelResync() {
@@ -599,36 +611,8 @@ class TraktorZ1MK2Class {
       return;
     }
 
-    // Mixxx exposes Quick Effect indexes, not names. Never send the physical
-    // FX values to the old effects while a different preset is loading.
     this.handleKnobs(true, false);
-    const racks = (["left", "right"] as const).map(side => this.getFxRackGroup(side));
-    if (!Number.isInteger(preset) || preset < 1 ||
-        !racks.every(rack => preset < engine.getValue(rack, "num_chain_presets"))) {
-      this.showResyncResult(true);
-      return;
-    }
-
-    const needsPreset = (rack: string) =>
-      engine.getValue(rack, "loaded_chain_preset") !== preset;
-    const changed = racks.filter(needsPreset);
-    for (const rack of changed) {
-      engine.setValue(rack, "loaded_chain_preset", preset);
-    }
-
-    const finish = () => {
-      this.fxRestoreTimer = undefined;
-      const failed = racks.some(needsPreset) ||
-        racks[0] !== this.getFxRackGroup("left") || racks[1] !== this.getFxRackGroup("right");
-      if (!failed) {
-        this.syncFxKnob("left", true);
-        this.syncFxKnob("right", true);
-      }
-      this.showResyncResult(failed);
-    };
-    // As in switchFx, loading a preset resets super1. Wait one timer turn.
-    if (changed.length) this.fxRestoreTimer = engine.beginTimer(1, finish, true);
-    else finish();
+    this.switchFx(preset, true);
   }
 
   private showResyncResult(fxError: boolean) {

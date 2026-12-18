@@ -73,7 +73,14 @@ Mixxx 2.5 exposes the Quick Effect preset number to controller scripts. The
 number depends on your Quick Effect order. In the deck's Quick Effect menu,
 count from 1 for the first preset after the empty entry. Enter the number for
 **AULowpass** under **Shift Resync → Quick Effect preset number**. The
-portable default of 0 keeps each deck's current preset.
+portable default of 0 keeps each deck's current preset. To customize the XML
+default across local builds, set `Z1_RESYNC_PRESET` to your preset number in
+the ignored `.env.local` file and run `bun run build`. A saved Mixxx setting
+takes precedence over the XML default.
+
+**Select FX 5** and **Shift / Hold to Resync** are separate assignments for
+the Filter button. The former selects preset 5 immediately without resetting
+other mixer controls. Both paths recheck the FX positions after a preset load.
 
 Test with playback stopped. Choose a different Quick Effect, hold Shift alone
 for two seconds, and check both assigned decks for AULowpass. The fourth knob
