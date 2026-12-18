@@ -23,7 +23,7 @@
                 label="Use Z1 knob and fader positions on connection"
                 description="When all decks are stopped, set Mixxx to the physical positions of the mapped knobs and faders once. Soft takeover resumes afterward."
                 type="boolean"
-                default="false"
+                default="true"
             />
         </group>
         <group label="Gain Mapping">
@@ -140,11 +140,18 @@
             <option
                 variable="filterButtonPush"
                 label="Filter Button Push"
+                description="Hold Shift alone for 2 seconds with resync selected to apply mapped positions even during playback. Levels can jump. Using another button cancels the hold."
                 type="enum"
             >
+                <value label="Shift / Hold to Resync" default="true">shiftWithResync</value>
                 <value label="Select FX 5">fx5</value>
                 <value label="Shift">shift</value>
                 <value label="Disabled">disabled</value>
+            </option>
+        </group>
+        <group label="Shift Resync">
+            <option variable="resyncQuickEffectPreset" label="Quick Effect preset number (0 keeps current)" type="integer" min="0" max="9999" default="0">
+                <description>For AULowpass, enter its position in the Quick Effect list, counting the first non-empty entry as 1. Check again after reordering. Holding Shift changes both mapped decks even during playback.</description>
             </option>
         </group>
         <group label="EQ Mode Button">
@@ -217,8 +224,8 @@
                 label="Top Button Push"
                 type="enum"
             >
+                <value label="Toggle Auto DJ" default="true">toggleAutoDJ</value>
                 <value label="Toggle Decks AB/CD">toggleDecks</value>
-                <value label="Toggle Auto DJ">toggleAutoDJ</value>
                 <value label="Toggle Eq/Stem">toggleEqStem</value>
                 <value label="Toggle Recording">toggleRecording</value>
                 <value label="Toggle Live Streaming">toggleLive</value>

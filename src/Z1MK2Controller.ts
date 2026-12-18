@@ -141,6 +141,17 @@ class InputMessage {
     return this.data === NULL_INPUT_DATA;
   }
 
+  /** Both button bytes must show only Filter. Ignore small analog jitter. */
+  isFilterHold(start: InputMessage): boolean {
+    if (this.data[1] !== 0 || this.data[2] !== 0x08) return false;
+    for (let i = 3; i < INPUT_REPORT_LENGTH; i += 2) {
+      const current = this.data[i] | (this.data[i + 1] << 8);
+      const initial = start.data[i] | (start.data[i + 1] << 8);
+      if (Math.abs(current - initial) > INPUT_NUMBER_MAX * 0.05) return false;
+    }
+    return true;
+  }
+
   getButtonValue(group: ControllerGroup, name: ControllerButtonName): boolean {
     switch (group) {
       case "main":
