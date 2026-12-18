@@ -201,6 +201,12 @@ class TraktorZ1MK2Class {
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
   private displayedAutoDJ?: boolean;
+
+  private autoDJChanged() {
+    return this.config.topButtonPush === "toggleAutoDJ" &&
+      this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+  }
+
   private fxRestoreTimer?: engine.TimerID;
   private resyncHold?: {
     timer: engine.TimerID;
@@ -279,9 +285,8 @@ class TraktorZ1MK2Class {
       this.time = isAnyScreenAnimated ? this.time + 1 : 0;
       // Changes from Mixxx can arrive without a controller input report.
       const autoDJChanged =
-        this.config.topButtonPush === "toggleAutoDJ" &&
-        this.screenStatuses.main.kind === "home" &&
-        this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+        (this.screenStatuses.main.kind === "home" || this.screenStatuses.main.kind === "synced") &&
+        this.autoDJChanged();
       if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
     });
 
@@ -319,9 +324,7 @@ class TraktorZ1MK2Class {
     this.cancelFxRestore();
     this.controllerState.shift = false;
     for (const group of ["main", "left", "right"] as const) {
-      const timer = this.screenResetTimerIds[group];
-      if (timer !== undefined) engine.stopTimer(timer);
-      this.screenResetTimerIds[group] = undefined;
+      this.cancelScreenReset(group);
       this.screenStatuses[group] = { kind: "home" };
     }
 
@@ -619,7 +622,9 @@ class TraktorZ1MK2Class {
     this.screenStatuses.left = { kind: "home" };
     this.screenStatuses.right = { kind: "home" };
     this.screenStatuses.main = { kind: "synced", fxError };
-    this.scheduleScreenReset("main", 1500);
+    // Compare against the state at confirmation, even if the home screen was hidden.
+    this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
+    this.scheduleScreenReset("main", fxError ? 1500 : 5000);
     this.syncLights();
     this.syncScreens();
   }
@@ -1362,11 +1367,14 @@ class TraktorZ1MK2Class {
     this.controller.lights.send();
   }
 
+  private cancelScreenReset(group: ControllerGroup) {
+    const timer = this.screenResetTimerIds[group];
+    if (timer !== undefined) engine.stopTimer(timer);
+    this.screenResetTimerIds[group] = undefined;
+  }
+
   private scheduleScreenReset(group: ControllerGroup, millis: number) {
-    const found = this.screenResetTimerIds[group];
-    if (found) {
-      engine.stopTimer(found);
-    }
+    this.cancelScreenReset(group);
     this.screenResetTimerIds[group] = engine.beginTimer(
       millis,
       () => {
@@ -1690,6 +1698,10 @@ class TraktorZ1MK2Class {
 
   /** Sync data to controller screens */
   private syncScreens() {
+    if (this.screenStatuses.main.kind === "synced" && this.autoDJChanged()) {
+      this.cancelScreenReset("main");
+      this.screenStatuses.main = { kind: "home" };
+    }
     for (const group of ["main" as const, "left" as const, "right" as const]) {
       const screen = this.screens[group];
       const status = this.screenStatuses[group];

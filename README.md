@@ -58,7 +58,10 @@ if you previously saved **Shift** or **Select FX 5**.
 Hold the Filter button alone for two seconds. Mixxx immediately adopts the
 mapped positions once, even during playback or with startup sync disabled.
 **Check levels and the crossfader first. The sound can change abruptly.**
-The center display shows **SYNCED** for 1.5 seconds. Soft takeover resumes.
+The center display shows **SYNCED** for five seconds. With the top button
+assigned to Auto DJ, toggling Auto DJ on the Z1 or in Mixxx immediately
+replaces the confirmation with **AUTO DJ ON** or **OFF**. Soft takeover
+resumes as soon as the sync finishes.
 
 Shift works immediately as a modifier. Releasing early, using another button,
 or moving a knob or fader more than 5% of its travel cancels the hold until

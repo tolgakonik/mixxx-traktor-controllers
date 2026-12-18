@@ -227,9 +227,28 @@ test("holding Shift for two seconds during playback syncs once without toggling 
   assert.equal(pending(2000).length, 0);
   assert.deepEqual(writes, []);
   assert.ok(centerText.some(({ text }) => text === "SYNCED"));
-  fireOnce(1500);
+  fireOnce(5000);
   assert.deepEqual(centerText.map(({ text }) => text), ["AUTO DJ", "ON"]);
 });
+
+for (const external of [false, true]) {
+  test(`Auto DJ cancels SYNCED ${external ? "on the next tick after an external change" : "on top button press"}`, () => {
+    const { send, fireOnce, pending, values, tick, centerText } = connect({ playingDeck: 1 });
+    send(shiftPressed);
+    fireOnce(2000);
+    send();
+    assert.ok(centerText.some(({ text }) => text === "SYNCED"));
+    assert.equal(pending(5000).length, 1);
+    if (external) {
+      values.set("[AutoDJ],enabled", 1);
+      tick();
+    } else {
+      send(topPressed);
+    }
+    assert.equal(pending(5000).length, 0);
+    assert.deepEqual(centerText.map(({ text }) => text), ["AUTO DJ", "ON"]);
+  });
+}
 
 test("startup and a Shift tap do not recall a configured Quick Effect preset", () => {
   const { send, writes, values } = connect({
