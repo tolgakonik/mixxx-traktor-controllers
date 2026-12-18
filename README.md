@@ -49,6 +49,21 @@ for movement before reporting its positions, moving one knob or fader syncs them
 all. Connecting during playback skips the startup sync. Soft takeover still
 applies to subsequent movements and deck changes.
 
+## Top button
+
+Under **Preferences → Controllers → Z1 MK2 → Top Button**, choose
+**Toggle Auto DJ / Hold to Resync** (the default). If you previously saved
+another assignment, select this option to enable the hold gesture.
+
+- Tap and release to toggle Auto DJ.
+- Hold for two seconds to apply the current mapped knobs and faders once.
+  The center screen shows **SYNCED**. Releasing leaves Auto DJ unchanged.
+  Soft takeover resumes after the sync.
+
+**The hold works during playback**, even with startup sync disabled. Check
+the physical levels and crossfader first, as the sound can change abruptly.
+Select **Toggle Auto DJ** for immediate toggling on press without resync.
+
 ## Development
 
 ### Building

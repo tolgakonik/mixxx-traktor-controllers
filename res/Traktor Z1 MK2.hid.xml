@@ -215,8 +215,10 @@
             <option
                 variable="topButtonPush"
                 label="Top Button Push"
+                description="With resync selected, tap to toggle Auto DJ or hold for 2 seconds to apply mapped positions immediately, even during playback. Volume and crossfader levels can jump."
                 type="enum"
             >
+                <value label="Toggle Auto DJ / Hold to Resync" default="true">toggleAutoDJWithResync</value>
                 <value label="Toggle Decks AB/CD">toggleDecks</value>
                 <value label="Toggle Auto DJ">toggleAutoDJ</value>
                 <value label="Toggle Eq/Stem">toggleEqStem</value>

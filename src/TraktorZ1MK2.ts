@@ -20,6 +20,7 @@ type ButtonAction =
   | "toggleEqStem"
   | "toggleRecording"
   | "toggleAutoDJ"
+  | "toggleAutoDJWithResync"
   | "toggleLive"
   | "fx1"
   | "fx2"
@@ -114,7 +115,7 @@ const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
   eqModeButtonShiftPush: "selectEqMode",
   stemModeButtonPush: "selectStemMode",
   stemModeButtonShiftPush: "selectStemMode",
-  topButtonPush: "toggleDecks",
+  topButtonPush: "toggleAutoDJWithResync",
   fxTogglePush: "toggleFx",
   fxToggleShiftPush: "toggleFx",
   prelistenTogglePush: "togglePrelisten",
@@ -165,6 +166,7 @@ type ControllerState = {
  * Stores display status for a screen.
  */
 type ScreenStatus =
+  | { kind: "synced" }
   | {
       kind: "home";
     }
@@ -197,6 +199,12 @@ class TraktorZ1MK2Class {
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
   private displayedAutoDJ?: boolean;
+  private resyncTimer?: engine.TimerID;
+
+  private get showsAutoDJ(): boolean {
+    return this.config.topButtonPush === "toggleAutoDJ" ||
+      this.config.topButtonPush === "toggleAutoDJWithResync";
+  }
 
   /** Time offset for animations. */
   time = 0;
@@ -270,7 +278,7 @@ class TraktorZ1MK2Class {
       this.time = isAnyScreenAnimated ? this.time + 1 : 0;
       // Changes from Mixxx can arrive without a controller input report.
       const autoDJChanged =
-        this.config.topButtonPush === "toggleAutoDJ" &&
+        this.showsAutoDJ &&
         this.screenStatuses.main.kind === "home" &&
         this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
       if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
@@ -303,6 +311,14 @@ class TraktorZ1MK2Class {
   }
 
   public shutdown(): void {
+    this.cancelResync();
+    for (const group of ["main", "left", "right"] as const) {
+      const timer = this.screenResetTimerIds[group];
+      if (timer !== undefined) engine.stopTimer(timer);
+      this.screenResetTimerIds[group] = undefined;
+      this.screenStatuses[group] = { kind: "home" };
+    }
+
     // Stop the timer to update lights
     if (this.lightsTimer) {
       engine.stopTimer(this.lightsTimer);
@@ -548,6 +564,27 @@ class TraktorZ1MK2Class {
     );
   }
 
+  private cancelResync() {
+    if (this.resyncTimer !== undefined) {
+      engine.stopTimer(this.resyncTimer);
+      this.resyncTimer = undefined;
+    }
+  }
+
+  private startResyncHold() {
+    this.resyncTimer = engine.beginTimer(2000, () => {
+      // Consume the press before applying the latest report, even during playback.
+      this.resyncTimer = undefined;
+      this.handleKnobs(true);
+      this.screenStatuses.left = { kind: "home" };
+      this.screenStatuses.right = { kind: "home" };
+      this.screenStatuses.main = { kind: "synced" };
+      this.scheduleScreenReset("main", 1500);
+      this.syncLights();
+      this.syncScreens();
+    }, true);
+  }
+
   private handleButtonDown({
     group,
     name,
@@ -588,6 +625,9 @@ class TraktorZ1MK2Class {
             break;
           case "toggleLive":
             this.toggleEngineBoolean("[Shoutcast]", "enabled");
+            break;
+          case "toggleAutoDJWithResync":
+            this.startResyncHold();
             break;
           case "toggleAutoDJ":
             this.toggleEngineBoolean("[AutoDJ]", "enabled");
@@ -699,6 +739,13 @@ class TraktorZ1MK2Class {
     switch (group) {
       case "main":
         switch (action) {
+          case "toggleAutoDJWithResync":
+            // A completed hold or a button held at startup has no pending tap.
+            if (this.resyncTimer !== undefined) {
+              this.cancelResync();
+              this.toggleEngineBoolean("[AutoDJ]", "enabled");
+            }
+            break;
           case "shift":
             this.controllerState.shift = false;
             break;
@@ -1308,7 +1355,19 @@ class TraktorZ1MK2Class {
       });
     }
 
-    if (this.config.topButtonPush === "toggleAutoDJ") {
+    if (this.screenStatuses.main.kind === "synced") {
+      screen.writeText({
+        text: "SYNCED",
+        x: 4,
+        y: 24,
+        width: 6,
+        height: 1,
+        scale: 2,
+      });
+      return;
+    }
+
+    if (this.showsAutoDJ) {
       this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
       screen.writeText({
         text: "AUTO DJ",
@@ -1602,6 +1661,7 @@ class TraktorZ1MK2Class {
         case "softTakeover":
           this.drawSoftTakeoverScreen(screen, status);
           break;
+        case "synced":
         case "home":
           if (group === "main") {
             this.drawHomeScreen(screen);

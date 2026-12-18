@@ -11,7 +11,23 @@ for (let index = 0; index < 16; index++) {
   new DataView(report.buffer).setUint16(3 + 2 * index, index * 273, true);
 }
 
+const topPressed = report.slice();
+topPressed[1] = 0x04;
+
 function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
+  let timerId = 0;
+  const timers = new Map();
+  function pending(ms) {
+    return [...timers.values()].filter((timer) => timer.ms === ms);
+  }
+  function fireOnce(ms) {
+    const matches = pending(ms);
+    assert.equal(matches.length, 1, `Expected one pending ${ms} ms timer`);
+    const [{ id, callback, once }] = matches;
+    assert.equal(once, true);
+    timers.delete(id);
+    callback();
+  }
   let refreshLights;
   let lights;
   const center = new Uint8Array(128 * 8).fill(0xff);
@@ -30,9 +46,11 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
     beginTimer(ms, callback, once) {
       if (ms === 25) refreshLights = callback;
       if (ms === 20 && once) callback(); // Finish the OLED send cooldown.
-      return 1;
+      const id = ++timerId;
+      if (ms !== 20) timers.set(id, { id, ms, callback, once });
+      return id;
     },
-    stopTimer() {},
+    stopTimer(id) { timers.delete(id); },
   };
   const controller = {
     getInputReport(id) {
@@ -65,8 +83,71 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
     for (let i = 0; i < count; i++) refreshLights();
     return lights;
   }
-  return { send, writes, reads, values, tick, center, centerText };
+  return { send, writes, reads, values, tick, center, centerText, pending, fireOnce,
+    shutdown: () => mapping.shutdown() };
 }
+
+test("the default top button toggles Auto DJ on release and cancels the hold", () => {
+  const { send, writes, pending, centerText } = connect({ playingDeck: 1 });
+  send(topPressed);
+  assert.deepEqual(writes, []);
+  assert.equal(pending(2000).length, 1);
+  send();
+  assert.equal(pending(2000).length, 0);
+  assert.deepEqual(writes, ["[AutoDJ],enabled"]);
+  assert.ok(centerText.some(({ text }) => text === "ON"));
+});
+
+test("holding the top button for two seconds during playback syncs once without toggling Auto DJ", () => {
+  const { send, values, writes, pending, fireOnce, centerText } = connect({ playingDeck: 1 });
+  values.set("[AutoDJ],enabled", 1);
+  send(topPressed);
+  send(topPressed);
+  assert.deepEqual(writes, []);
+  fireOnce(2000);
+  assert.equal(writes.length, 14);
+  assert.equal(new Set(writes).size, 14);
+  assert.equal(values.get("[Master],crossfader"), 1);
+  assert.equal(values.get("[Channel1],volume"), 13 / 15);
+  assert.ok(!writes.includes("[AutoDJ],enabled"));
+  writes.length = 0;
+  send(topPressed);
+  send();
+  assert.equal(pending(2000).length, 0);
+  assert.deepEqual(writes, []);
+  assert.ok(centerText.some(({ text }) => text === "SYNCED"));
+  fireOnce(1500);
+  assert.deepEqual(centerText.map(({ text }) => text), ["AUTO DJ", "ON"]);
+});
+
+test("manual resync uses the latest report even with startup off, then restores pickup", () => {
+  const { send, values, writes, fireOnce } = connect({
+    settings: { syncPositionsOnConnect: false },
+  });
+  send(topPressed);
+  const moved = topPressed.slice();
+  moved[33] = moved[34] = 0;
+  send(moved);
+  assert.deepEqual(writes, []);
+  fireOnce(2000);
+  assert.equal(values.get("[Master],crossfader"), -1);
+  writes.length = 0;
+  moved[1] = 0;
+  send(moved);
+  values.set("[Master],crossfader", 1);
+  moved[33] = 127;
+  send(moved);
+  assert.deepEqual(writes, []);
+});
+
+test("shutdown cancels a pending top button hold", () => {
+  const { send, pending, shutdown, writes } = connect({ playingDeck: 1 });
+  send(topPressed);
+  assert.equal(pending(2000).length, 1);
+  shutdown();
+  assert.equal(pending(2000).length, 0);
+  assert.deepEqual(writes, []);
+});
 
 test("Auto DJ replaces deck and FX labels on the center OLED and preserves Recording", () => {
   const { values, tick, writes, send, center, centerText } = connect({
@@ -98,13 +179,12 @@ test("Auto DJ replaces deck and FX labels on the center OLED and preserves Recor
   assert.deepEqual(center.slice(0, 128 * 2), recording);
   assert.deepEqual(writes, []);
 
-  const pressed = report.slice();
-  pressed[1] = 0x04;
-  send(pressed);
+  send(topPressed);
+  assert.deepEqual(writes, ["[AutoDJ],enabled"]);
   send();
   tick();
   assert.deepEqual(display, active);
-  send(pressed);
+  send(topPressed);
   send();
   tick();
   assert.deepEqual(display, inactive);
@@ -112,7 +192,7 @@ test("Auto DJ replaces deck and FX labels on the center OLED and preserves Recor
 });
 
 test("other top assignments retain deck and FX labels when Auto DJ is enabled", () => {
-  const { centerText, values, send, tick } = connect();
+  const { centerText, values, send, tick } = connect({ settings: { topButtonPush: "toggleDecks" } });
   values.set("[AutoDJ],enabled", 1);
   values.set("[QuickEffectRack1_[Channel1]],loaded_chain_preset", 3);
   send();
@@ -253,7 +333,7 @@ test("startup also accepts a payload-only read and respects mapping options", ()
 });
 
 test("switching decks keeps the newly selected deck's fader in pickup", () => {
-  const { send, writes, values } = connect();
+  const { send, writes, values } = connect({ settings: { topButtonPush: "toggleDecks" } });
   writes.length = 0;
   values.set("[Channel3],volume", 0);
   const toggle = report.slice();
