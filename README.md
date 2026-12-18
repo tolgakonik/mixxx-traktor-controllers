@@ -39,9 +39,12 @@ This will install all controller mappings in ~/.mixxx/controllers
 
 ## Startup positions
 
-In **Preferences → Controllers**, select the Z1 MK2. Under **Startup**, enable
-**Use Z1 knob and fader positions on connection** to start Mixxx at the physical
-positions of the mapped controls. This option defaults to off. If the Z1 waits
+By default, Mixxx adopts the physical positions of the mapped knobs and faders
+when the Z1 connects with all decks stopped. To keep Mixxx's positions instead,
+clear **Use Z1 knob and fader positions on connection** under
+**Preferences → Controllers → Z1 MK2 → Startup**.
+
+If the Z1 waits
 for movement before reporting its positions, moving one knob or fader syncs them
 all. Connecting during playback skips the startup sync. Soft takeover still
 applies to subsequent movements and deck changes.

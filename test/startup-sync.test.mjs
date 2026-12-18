@@ -70,7 +70,7 @@ function connect({ settings = {}, snapshot = report, playingDeck } = {}) {
 
 test("Auto DJ replaces deck and FX labels on the center OLED and preserves Recording", () => {
   const { values, tick, writes, send, center, centerText } = connect({
-    settings: { topButtonPush: "toggleAutoDJ" },
+    settings: { topButtonPush: "toggleAutoDJ", syncPositionsOnConnect: false },
   });
   const display = center.subarray(128 * 2);
   function checkStatus(status) {
@@ -125,7 +125,7 @@ const dim = 0x04;
 const bright = 0x06;
 
 function pausedDecks(settings = playSettings) {
-  const { tick, values, writes } = connect({ settings });
+  const { tick, values, writes } = connect({ settings: { ...settings, syncPositionsOnConnect: false } });
   for (const deck of [1, 2]) {
     values.set(`[Channel${deck}],track_loaded`, 1);
     values.set(`[Channel${deck}],duration`, 180);
@@ -197,10 +197,8 @@ test("empty, muted and closed channels stay dim while playing stays bright", () 
   assert.deepEqual(other.stems(30), [dim, dim]);
 });
 
-const optIn = { syncPositionsOnConnect: true };
-
-test("the default uses pickup and does not request positions", () => {
-  const { send, reads, writes } = connect();
+test("opting out uses pickup and does not request positions", () => {
+  const { send, reads, writes } = connect({ settings: { syncPositionsOnConnect: false } });
   send();
   assert.deepEqual(reads, []);
   assert.deepEqual(writes, []);
@@ -210,11 +208,11 @@ test("the default uses pickup and does not request positions", () => {
   assert.deepEqual(writes, []);
 });
 
-test("startup applies each mapped position once and then resumes pickup", () => {
+test("by default, startup applies each mapped position once and then resumes pickup", () => {
   const held = report.slice();
   held[1] = 0x04; // A snapshot of a held button isn't a press.
   const { send, reads, writes, values } = connect({
-    settings: { ...optIn, topButtonPush: "toggleAutoDJ" },
+    settings: { topButtonPush: "toggleAutoDJ" },
     snapshot: held,
   });
   assert.deepEqual(reads, [1]);
@@ -246,7 +244,7 @@ test("startup applies each mapped position once and then resumes pickup", () => 
 
 test("startup also accepts a payload-only read and respects mapping options", () => {
   const { values } = connect({
-    settings: { ...optIn, mapMainGain: true, mapHeadphoneGain: true, disableCrossfader: true },
+    settings: { mapMainGain: true, mapHeadphoneGain: true, disableCrossfader: true },
     snapshot: report.slice(1),
   });
   assert.equal(values.has("[Master],crossfader"), false);
@@ -255,7 +253,7 @@ test("startup also accepts a payload-only read and respects mapping options", ()
 });
 
 test("switching decks keeps the newly selected deck's fader in pickup", () => {
-  const { send, writes, values } = connect({ settings: optIn });
+  const { send, writes, values } = connect();
   writes.length = 0;
   values.set("[Channel3],volume", 0);
   const toggle = report.slice();
@@ -273,7 +271,7 @@ test("switching decks keeps the newly selected deck's fader in pickup", () => {
 
 test("an unavailable or malformed startup read falls back to the first incoming report", () => {
   for (const snapshot of [new Error("unsupported"), new Uint8Array(), report.slice(0, 6), new Uint8Array(35)]) {
-    const { send, writes } = connect({ settings: optIn, snapshot });
+    const { send, writes } = connect({ snapshot });
     assert.deepEqual(writes, []);
     send();
     assert.equal(writes.length, 14);
@@ -284,7 +282,7 @@ test("an unavailable or malformed startup read falls back to the first incoming 
 });
 
 test("connecting during playback skips the sync for the entire connection", () => {
-  const { send, reads, writes, values } = connect({ settings: optIn, playingDeck: 4 });
+  const { send, reads, writes, values } = connect({ playingDeck: 4 });
   assert.deepEqual(reads, []);
   values.set("[Channel4],play", 0);
   send();
@@ -292,7 +290,7 @@ test("connecting during playback skips the sync for the entire connection", () =
 });
 
 test("playback starting before the fallback report cancels the sync", () => {
-  const { send, writes, values } = connect({ settings: optIn, snapshot: new Uint8Array() });
+  const { send, writes, values } = connect({ snapshot: new Uint8Array() });
   values.set("[Channel2],play", 1);
   send();
   values.set("[Channel2],play", 0);

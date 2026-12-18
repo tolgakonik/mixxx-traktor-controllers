@@ -97,7 +97,7 @@ type TraktorZ1MK2Config = {
 };
 
 const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
-  syncPositionsOnConnect: false,
+  syncPositionsOnConnect: true,
   mapMainGain: false,
   mapHeadphoneGain: false,
 
