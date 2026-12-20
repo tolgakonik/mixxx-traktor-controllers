@@ -447,6 +447,16 @@ class TraktorZ1MK2Class {
 
     if (value === undefined) return;
 
+    // Show physical position even during pickup. The side OLED still shows the target.
+    if (!syncAll && (engineName === "pregain" || controllerKnobName === "fader")) {
+      this.screenStatuses.main = {
+        kind: "value",
+        label: (engineName === "pregain" ? "Gain " : "Vol ") + engineGroup[8],
+        value: this.formatValueForScreen(value, "unsigned"),
+      };
+      this.scheduleScreenReset("main", 2000);
+    }
+
     // Check for soft takeover if enabled
     if (softTakeover && !syncAll) {
       const existingValue = this.unscaleValue(

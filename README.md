@@ -67,6 +67,11 @@ Shift works immediately as a modifier. Releasing early, using another button,
 or moving a knob or fader more than 5% of its travel cancels the hold until
 you release Shift. Choose **Shift** for modifier use only.
 
+Moving a deck gain knob in EQ mode or a channel fader shows its physical
+position as a percentage on the center display. The home display returns
+two seconds after the last adjustment. During pickup the side display shows
+the target and Mixxx keeps its current level until the control reaches it.
+
 **Top Button → Toggle Auto DJ** is the default and acts immediately on press.
 It has no hold gesture.
 

@@ -631,3 +631,39 @@ test("playback starting before the fallback report cancels the sync", () => {
   send();
   assert.deepEqual(writes, []);
 });
+
+test("deck gain and volume share a two-second center readout from the last movement", () => {
+  const data = report.slice();
+  const view = new DataView(data.buffer);
+  const levels = [[3, "Gain 1"], [13, "Gain 2"], [29, "Vol 1"], [31, "Vol 2"]];
+  for (const [offset] of levels) view.setUint16(offset, 2048, true);
+  const { send, pending, fireOnce, centerText, values } = connect({ snapshot: data.slice() });
+  const text = () => centerText.map(item => item.text);
+  assert.deepEqual(text(), ["AUTO DJ", "OFF"]);
+  let last;
+  for (const [offset, label] of levels) {
+    view.setUint16(offset, 2130, true);
+    send(data);
+    assert.deepEqual(text(), [label, "52%"]);
+    assert.equal(pending(2000).length, 1);
+    assert.notEqual(pending(2000)[0].id, last);
+    last = pending(2000)[0].id;
+  }
+  send(data);
+  assert.equal(pending(2000)[0].id, last);
+  values.set("[AutoDJ],enabled", 1);
+  fireOnce(2000);
+  assert.deepEqual(text(), ["AUTO DJ", "ON"]);
+});
+
+test("the center shows physical position during pickup without moving Mixxx volume", () => {
+  const { send, values, centerText, writes } = connect();
+  const data = report.slice();
+  const before = values.get("[Channel1],volume");
+  writes.length = 0;
+  data[29] = data[30] = 0;
+  send(data);
+  assert.deepEqual(centerText.map(item => item.text), ["Vol 1", "0%"]);
+  assert.equal(values.get("[Channel1],volume"), before);
+  assert.deepEqual(writes, []);
+});
