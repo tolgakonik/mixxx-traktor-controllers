@@ -39,12 +39,66 @@ This will install all controller mappings in ~/.mixxx/controllers
 
 ## Startup positions
 
-In **Preferences → Controllers**, select the Z1 MK2. Under **Startup**, enable
-**Use Z1 knob and fader positions on connection** to start Mixxx at the physical
-positions of the mapped controls. This option defaults to off. If the Z1 waits
+By default, Mixxx adopts the physical positions of the mapped knobs and faders
+when the Z1 connects with all decks stopped. To keep Mixxx's positions instead,
+clear **Use Z1 knob and fader positions on connection** under
+**Preferences → Controllers → Z1 MK2 → Startup**.
+
+If the Z1 waits
 for movement before reporting its positions, moving one knob or fader syncs them
 all. Connecting during playback skips the startup sync. Soft takeover still
 applies to subsequent movements and deck changes.
+
+## Shift and manual resync
+
+In the Z1 MK2 controller preferences, set **FX Select Buttons → Filter Button
+Push** to **Shift / Hold to Resync**. This is the new default. Check this setting
+if you previously saved **Shift** or **Select FX 5**.
+
+Hold the Filter button alone for two seconds. Mixxx immediately adopts the
+mapped positions once, even during playback or with startup sync disabled.
+**Check levels and the crossfader first. The sound can change abruptly.**
+The center display shows **SYNCED** for five seconds. With the top button
+assigned to Auto DJ, toggling Auto DJ on the Z1 or in Mixxx immediately
+replaces the confirmation with **AUTO DJ ON** or **OFF**. Soft takeover
+resumes as soon as the sync finishes.
+
+Shift works immediately as a modifier. Releasing early, using another button,
+or moving a knob or fader more than 5% of its travel cancels the hold until
+you release Shift. Choose **Shift** for modifier use only.
+
+Moving a deck gain knob in EQ mode or a channel fader shows its physical
+position as a percentage on the center display. The home display returns
+two seconds after the last adjustment. During pickup the side display shows
+the target and Mixxx keeps its current level until the control reaches it.
+
+**Top Button → Toggle Auto DJ** is the default and acts immediately on press.
+It has no hold gesture.
+
+### Restore AULowpass on Shift hold
+
+Mixxx 2.5 exposes the Quick Effect preset number to controller scripts. The
+number depends on your Quick Effect order. In the deck's Quick Effect menu,
+count from 1 for the first preset after the empty entry. Enter the number for
+**AULowpass** under **Shift Resync → Quick Effect preset number**. The
+portable default of 0 keeps each deck's current preset. To customize the XML
+default across local builds, set `Z1_RESYNC_PRESET` to your preset number in
+the ignored `.env.local` file and run `bun run build`. A saved Mixxx setting
+takes precedence over the XML default.
+
+**Select FX 5** and **Shift / Hold to Resync** are separate assignments for
+the Filter button. The former selects preset 5 immediately without resetting
+other mixer controls. Both paths recheck the FX positions after a preset load.
+
+Test with playback stopped. Choose a different Quick Effect, hold Shift alone
+for two seconds, and check both assigned decks for AULowpass. The fourth knob
+below each EQ controls the preset's super knob. The mapping leaves the FX
+on/off switches alone. Startup and short Shift presses do not recall presets.
+
+**Recheck the number after changing the Quick Effect list.** A different
+preset at the same number cannot be detected by name. If the number is out
+of range or selection cannot be confirmed, the OLED shows **FX ERR**. The
+other mixer controls still sync, but the FX knob positions are skipped.
 
 ## Development
 

@@ -16,6 +16,7 @@ const SOFT_TAKEOVER_MARGIN = 0.05;
 
 type ButtonAction =
   | "shift"
+  | "shiftWithResync"
   | "toggleDecks"
   | "toggleEqStem"
   | "toggleRecording"
@@ -45,6 +46,7 @@ type ButtonAction =
 
 type TraktorZ1MK2Config = {
   syncPositionsOnConnect: boolean;
+  resyncQuickEffectPreset: number;
   mapMainGain: boolean;
   mapHeadphoneGain: boolean;
 
@@ -97,7 +99,8 @@ type TraktorZ1MK2Config = {
 };
 
 const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
-  syncPositionsOnConnect: false,
+  syncPositionsOnConnect: true,
+  resyncQuickEffectPreset: 0,
   mapMainGain: false,
   mapHeadphoneGain: false,
 
@@ -109,12 +112,12 @@ const DEFAULT_Z1_MK2_CONFIG: TraktorZ1MK2Config = {
   fxButton3ShiftPush: "fx3",
   fxButton4Push: "fx4",
   fxButton4ShiftPush: "fx4",
-  filterButtonPush: "fx5",
+  filterButtonPush: "shiftWithResync",
   eqModeButtonPush: "selectEqMode",
   eqModeButtonShiftPush: "selectEqMode",
   stemModeButtonPush: "selectStemMode",
   stemModeButtonShiftPush: "selectStemMode",
-  topButtonPush: "toggleDecks",
+  topButtonPush: "toggleAutoDJ",
   fxTogglePush: "toggleFx",
   fxToggleShiftPush: "toggleFx",
   prelistenTogglePush: "togglePrelisten",
@@ -165,6 +168,7 @@ type ControllerState = {
  * Stores display status for a screen.
  */
 type ScreenStatus =
+  | { kind: "synced"; fxError: boolean }
   | {
       kind: "home";
     }
@@ -197,6 +201,17 @@ class TraktorZ1MK2Class {
   lightsTimer?: engine.TimerID;
   private pulseTick = 0;
   private displayedAutoDJ?: boolean;
+
+  private autoDJChanged() {
+    return this.config.topButtonPush === "toggleAutoDJ" &&
+      this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+  }
+
+  private fxRestoreTimer?: engine.TimerID;
+  private resyncHold?: {
+    timer: engine.TimerID;
+    start: Controller["currentMessage"];
+  };
 
   /** Time offset for animations. */
   time = 0;
@@ -270,9 +285,8 @@ class TraktorZ1MK2Class {
       this.time = isAnyScreenAnimated ? this.time + 1 : 0;
       // Changes from Mixxx can arrive without a controller input report.
       const autoDJChanged =
-        this.config.topButtonPush === "toggleAutoDJ" &&
-        this.screenStatuses.main.kind === "home" &&
-        this.displayedAutoDJ !== !!engine.getValue("[AutoDJ]", "enabled");
+        (this.screenStatuses.main.kind === "home" || this.screenStatuses.main.kind === "synced") &&
+        this.autoDJChanged();
       if (isAnyScreenAnimated || autoDJChanged) this.syncScreens();
     });
 
@@ -282,6 +296,9 @@ class TraktorZ1MK2Class {
   public incomingData(data: Uint8Array, _length: number): void {
     this.applyMixerReport(data);
     this.handleButtons();
+    if (this.resyncHold && !this.controller.currentMessage.isFilterHold(this.resyncHold.start)) {
+      this.cancelResync();
+    }
     this.syncLights();
     this.syncScreens();
   }
@@ -303,6 +320,14 @@ class TraktorZ1MK2Class {
   }
 
   public shutdown(): void {
+    this.cancelResync();
+    this.cancelFxRestore();
+    this.controllerState.shift = false;
+    for (const group of ["main", "left", "right"] as const) {
+      this.cancelScreenReset(group);
+      this.screenStatuses[group] = { kind: "home" };
+    }
+
     // Stop the timer to update lights
     if (this.lightsTimer) {
       engine.stopTimer(this.lightsTimer);
@@ -422,6 +447,16 @@ class TraktorZ1MK2Class {
 
     if (value === undefined) return;
 
+    // Show physical position even during pickup. The side OLED still shows the target.
+    if (!syncAll && (engineName === "pregain" || controllerKnobName === "fader")) {
+      this.screenStatuses.main = {
+        kind: "value",
+        label: (engineName === "pregain" ? "Gain " : "Vol ") + engineGroup[8],
+        value: this.formatValueForScreen(value, "unsigned"),
+      };
+      this.scheduleScreenReset("main", 2000);
+    }
+
     // Check for soft takeover if enabled
     if (softTakeover && !syncAll) {
       const existingValue = this.unscaleValue(
@@ -501,51 +536,107 @@ class TraktorZ1MK2Class {
     return `[QuickEffectRack1_${this.getEngineGroup(group)}]`;
   }
 
-  private switchFx(fx: number) {
-    const numChainPresets = engine.getValue(
-      this.getFxRackGroup("left"),
-      "num_chain_presets",
-    );
-    if (fx >= numChainPresets) {
-      console.warn(
-        `Attempt to load quick effect chain preset ${fx}/${numChainPresets}, but no such preset exists`,
-      );
+  private cancelFxRestore() {
+    if (this.fxRestoreTimer !== undefined) {
+      engine.stopTimer(this.fxRestoreTimer);
+      this.fxRestoreTimer = undefined;
+    }
+  }
+
+  private switchFx(preset: number, resync = false) {
+    this.cancelFxRestore();
+    const sides = ["left", "right"] as const;
+    const racks = sides.map(side => this.getFxRackGroup(side));
+    const selected = (rack: string) => engine.getValue(rack, "loaded_chain_preset");
+    const finish = (failed: boolean) => {
+      this.fxRestoreTimer = undefined;
+      if (resync || failed) this.showResyncResult(failed);
+    };
+    if (!Number.isInteger(preset) || preset < 1 ||
+        !racks.every(rack => preset < engine.getValue(rack, "num_chain_presets"))) {
+      finish(true);
       return;
     }
 
-    if (this.isDebugging) {
-      console.debug(`Loading quick FX chain preset ${fx}/${numChainPresets}`);
-    }
-    for (const channel of [
-      "[Channel1]",
-      "[Channel2]",
-      "[Channel3]",
-      "[Channel4]",
-    ]) {
-      engine.setValue(
-        `[QuickEffectRack1_${channel}]`,
-        "loaded_chain_preset",
-        fx,
-      );
+    const previous = racks.map(selected);
+    // FX buttons select across decks. A Shift reset only touches the mapped pair.
+    const targets = resync ? racks : [1, 2, 3, 4].map(n => `[QuickEffectRack1_[Channel${n}]]`);
+    for (const rack of targets) {
+      if (selected(rack) !== preset) engine.setValue(rack, "loaded_chain_preset", preset);
     }
 
-    // Workaround for FX super value being lost when preset switched
-    engine.beginTimer(
-      1,
-      () => {
-        for (const group of ["left" as const, "right" as const]) {
-          engine.setValue(
-            this.getFxRackGroup(group),
-            "super1",
-            this.scaleValue(
-              this.controller.currentMessage.getKnobValue(group, "fx"),
-              "flat",
-            ),
-          );
+    // Mixxx can publish the preset index before resetting super1. Check again
+    // after applying the physical values, without reloading the preset.
+    let retries = 8;
+    let applied = false;
+    const restore = () => {
+      const current = racks.map(selected);
+      if (sides.some((side, i) => this.getFxRackGroup(side) !== racks[i] ||
+          (current[i] !== preset && (applied || current[i] !== previous[i])))) {
+        finish(true);
+        return;
+      }
+      if (current.every(value => value === preset)) {
+        const matched = sides.every((side, i) =>
+          Math.abs(engine.getValue(racks[i], "super1") -
+            this.controller.currentMessage.getKnobValue(side, "fx")) < 0.0001);
+        if (applied && matched) {
+          finish(false);
+          return;
         }
-      },
-      true,
-    );
+        for (const side of sides) this.syncFxKnob(side, true);
+        applied = true;
+      }
+      if (retries-- > 0) this.fxRestoreTimer = engine.beginTimer(25, restore, true);
+      else finish(true);
+    };
+    if (previous.every(value => value === preset)) {
+      for (const side of sides) this.syncFxKnob(side, true);
+      finish(false);
+    } else {
+      this.fxRestoreTimer = engine.beginTimer(1, restore, true);
+    }
+  }
+
+  private cancelResync() {
+    if (this.resyncHold) {
+      engine.stopTimer(this.resyncHold.timer);
+      this.resyncHold = undefined;
+    }
+  }
+
+  private startResyncHold() {
+    const start = this.controller.currentMessage;
+    const timer = engine.beginTimer(2000, () => {
+      if (this.resyncHold?.start !== start) return;
+      // Consume the press before applying the latest report, even during playback.
+      this.resyncHold = undefined;
+      this.resyncMixer();
+    }, true);
+    this.resyncHold = { timer, start };
+  }
+
+  private resyncMixer() {
+    const preset = this.config.resyncQuickEffectPreset;
+    if (preset === 0) {
+      this.handleKnobs(true);
+      this.showResyncResult(false);
+      return;
+    }
+
+    this.handleKnobs(true, false);
+    this.switchFx(preset, true);
+  }
+
+  private showResyncResult(fxError: boolean) {
+    this.screenStatuses.left = { kind: "home" };
+    this.screenStatuses.right = { kind: "home" };
+    this.screenStatuses.main = { kind: "synced", fxError };
+    // Compare against the state at confirmation, even if the home screen was hidden.
+    this.displayedAutoDJ = !!engine.getValue("[AutoDJ]", "enabled");
+    this.scheduleScreenReset("main", fxError ? 1500 : 5000);
+    this.syncLights();
+    this.syncScreens();
   }
 
   private handleButtonDown({
@@ -564,8 +655,10 @@ class TraktorZ1MK2Class {
     switch (group) {
       case "main":
         switch (action) {
+          case "shiftWithResync":
           case "shift":
             this.controllerState.shift = true;
+            if (action === "shiftWithResync") this.startResyncHold();
             break;
           case "toggleDecks": {
             const newValue =
@@ -699,7 +792,9 @@ class TraktorZ1MK2Class {
     switch (group) {
       case "main":
         switch (action) {
+          case "shiftWithResync":
           case "shift":
+            this.cancelResync();
             this.controllerState.shift = false;
             break;
           case "toggleRecording":
@@ -758,7 +853,20 @@ class TraktorZ1MK2Class {
     this.handleButtonUp({ group, name, action });
   }
 
-  private handleKnobs(syncAll: boolean) {
+  private syncFxKnob(controllerGroup: Side, syncAll: boolean) {
+    this.syncKnobToEngine(syncAll, {
+      controllerGroup,
+      controllerKnobName: "fx",
+      label: "FX",
+      engineGroup: this.getFxRackGroup(controllerGroup),
+      engineName: "super1",
+      scale: "flat",
+      format: "signed",
+      showValueScreen: true,
+    });
+  }
+
+  private handleKnobs(syncAll: boolean, includeFx = true) {
     // Handle center knobs and sliders
     this.syncKnobToEngine(syncAll, {
       controllerGroup: "main",
@@ -812,7 +920,6 @@ class TraktorZ1MK2Class {
     for (const controllerGroup of ["left" as const, "right" as const]) {
       const engineGroup = this.getEngineGroup(controllerGroup);
       const eqRackGroup = this.getEqRackGroup(controllerGroup);
-      const fxRackGroup = this.getFxRackGroup(controllerGroup);
 
       // Sync EQ or Stem knobs
       if (this.controllerState.stemToggle[controllerGroup]) {
@@ -900,16 +1007,7 @@ class TraktorZ1MK2Class {
       }
 
       // Sync fx and fader knobs
-      this.syncKnobToEngine(syncAll, {
-        controllerGroup,
-        controllerKnobName: "fx",
-        label: "FX",
-        engineGroup: fxRackGroup,
-        engineName: "super1",
-        scale: "flat",
-        format: "signed",
-        showValueScreen: true,
-      });
+      if (includeFx && this.fxRestoreTimer === undefined) this.syncFxKnob(controllerGroup, syncAll);
       this.syncKnobToEngine(syncAll, {
         controllerGroup,
         controllerKnobName: "fader",
@@ -924,7 +1022,7 @@ class TraktorZ1MK2Class {
   }
 
   private handleButtons() {
-    const { shift } = this.controllerState;
+    const wasShifted = this.controllerState.shift;
 
     // Handle main group buttons
     this.handleButton({
@@ -937,6 +1035,8 @@ class TraktorZ1MK2Class {
       name: "fxFilter",
       action: this.config.filterButtonPush,
     });
+    // A chord can arrive or be released in a single HID report.
+    const shift = wasShifted || this.controllerState.shift;
     this.handleButton({
       group: "main",
       name: "fx1",
@@ -1036,6 +1136,7 @@ class TraktorZ1MK2Class {
     defaultColor: string,
   ): string {
     switch (action) {
+      case "shiftWithResync":
       case "shift":
         return dimColorWhen(
           defaultedColor(
@@ -1276,11 +1377,14 @@ class TraktorZ1MK2Class {
     this.controller.lights.send();
   }
 
+  private cancelScreenReset(group: ControllerGroup) {
+    const timer = this.screenResetTimerIds[group];
+    if (timer !== undefined) engine.stopTimer(timer);
+    this.screenResetTimerIds[group] = undefined;
+  }
+
   private scheduleScreenReset(group: ControllerGroup, millis: number) {
-    const found = this.screenResetTimerIds[group];
-    if (found) {
-      engine.stopTimer(found);
-    }
+    this.cancelScreenReset(group);
     this.screenResetTimerIds[group] = engine.beginTimer(
       millis,
       () => {
@@ -1306,6 +1410,18 @@ class TraktorZ1MK2Class {
         width: 12,
         height: 1,
       });
+    }
+
+    if (this.screenStatuses.main.kind === "synced") {
+      screen.writeText({
+        text: this.screenStatuses.main.fxError ? "FX ERR" : "SYNCED",
+        x: 4,
+        y: 24,
+        width: 6,
+        height: 1,
+        scale: 2,
+      });
+      return;
     }
 
     if (this.config.topButtonPush === "toggleAutoDJ") {
@@ -1592,6 +1708,10 @@ class TraktorZ1MK2Class {
 
   /** Sync data to controller screens */
   private syncScreens() {
+    if (this.screenStatuses.main.kind === "synced" && this.autoDJChanged()) {
+      this.cancelScreenReset("main");
+      this.screenStatuses.main = { kind: "home" };
+    }
     for (const group of ["main" as const, "left" as const, "right" as const]) {
       const screen = this.screens[group];
       const status = this.screenStatuses[group];
@@ -1602,6 +1722,7 @@ class TraktorZ1MK2Class {
         case "softTakeover":
           this.drawSoftTakeoverScreen(screen, status);
           break;
+        case "synced":
         case "home":
           if (group === "main") {
             this.drawHomeScreen(screen);
